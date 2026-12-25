@@ -26,14 +26,39 @@ if ($Part -eq 'queue') {
         Wait-For { @([IO.Directory]::GetFiles($Work, 'many *.png')).Count -eq 30 } 40
         foreach ($p in $all) { if (!$p.WaitForExit(8000)) { throw 'still running' } }
     }
+    $video = "$Work\long.mkv"
+    & $ffmpeg -v error -nostdin -f lavfi -i testsrc2=s=1920x1080:d=30 -c:v mpeg4 -q:v 5 $video
     Check 'closing the window cancels and cleans up' {
-        $video = "$Work\long.mkv"
-        & $ffmpeg -v error -nostdin -f lavfi -i testsrc2=s=1920x1080:d=30 -c:v mpeg4 -q:v 5 $video
         $p = Menu webm $video
         Wait-For { $p.Refresh(); $p.MainWindowTitle }
         $p.CloseMainWindow() | Out-Null
         if (!$p.WaitForExit(8000)) { throw 'still running' }
         if ([IO.File]::Exists("$Work\long.webm")) { throw 'left an unfinished file' }
+    }
+    Check 'cancelling also stops the files that are still coming in' {
+        $files = 1..12 | ForEach-Object { $f = "$Work\sel $_.mkv"; [IO.File]::Copy($video, $f); $f }
+        $first = Menu webm $files[0]
+        Wait-For { $first.Refresh(); $first.MainWindowTitle }
+        $rest = @(Menu webm $files[1]); $first.CloseMainWindow() | Out-Null
+        foreach ($f in $files[2..11]) { Start-Sleep -Milliseconds 300; $rest += Menu webm $f }   # Explorer is still starting them
+        foreach ($p in @($first) + $rest) { if (!$p.WaitForExit(8000)) { foreach ($q in $rest) { if (!$q.HasExited) { $q.CloseMainWindow() | Out-Null } }; throw 'still converting' } }
+        if ([IO.Directory]::GetFiles($Work, 'sel *.webm')) { throw 'converted anyway' }
+        $again = Menu png $good; if (!$again.WaitForExit(8000)) { throw 'stuck' }
+        if (![IO.File]::Exists("$Work\good (1).png")) { throw 'the next conversion does not work' }
+    }
+    Check 'cancelling stops programs started by a converter' {
+        $asm = [Reflection.Assembly]::LoadFrom($Exe); $job = New-Object ($asm.GetType('Job')) $good, 'png'; $job.Dir = [IO.Path]::GetTempPath()
+        $cts = New-Object Threading.CancellationTokenSource; $job.Cancel = $cts.Token; $cts.CancelAfter(1000)
+        $clock = [Diagnostics.Stopwatch]::StartNew(); $address = "127.0.0.$(Get-Random -Minimum 2 -Maximum 250)"
+        try { [void]$job.Run("$env:SystemRoot\System32\cmd.exe", [string[]]('/d', '/c', 'ping', '-n', '15', $address), $null, 0, $false); throw 'not cancelled' } catch { if ("$($_.Exception.InnerException.GetType())" -ne 'System.OperationCanceledException') { throw } }
+        if ($clock.Elapsed.TotalSeconds -gt 5) { throw "took $($clock.Elapsed.TotalSeconds) s" }
+        if (Get-CimInstance Win32_Process -Filter "Name='PING.EXE'" | Where-Object CommandLine -match ([regex]::Escape($address))) { throw 'child still running' }
+    }
+    Check 'the window opens from a network share' {
+        $unc = '\\localhost\' + $Exe.Substring(0, 1) + '$' + $Exe.Substring(2)
+        if (![IO.File]::Exists($unc)) { Write-Host 'note: skipped, no access to the administrative share' ; return }
+        $p = New-Object Diagnostics.Process; $p.StartInfo.FileName = $unc; $p.StartInfo.UseShellExecute = $false; $p.Start() | Out-Null
+        try { Wait-For { $p.Refresh(); $p.HasExited -or $p.MainWindowTitle }; if ($p.HasExited) { throw "exit $($p.ExitCode)" } } finally { if (!$p.HasExited) { $p.Kill() } }
     }
     Check 'installing a downloaded exe drops the download mark' {
         $web = "$Work\FileEasy.exe"; [IO.File]::Copy($Exe, $web)

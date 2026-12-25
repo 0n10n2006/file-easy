@@ -72,7 +72,7 @@ public static class Archives
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
-    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+    internal static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
 
     // False if a file name isn't in the given encoding.
     static bool Extract(Job job, string dir, double share, string charset)
@@ -101,6 +101,7 @@ public static class Archives
             if (Lib.archive_read_open_filename_w(a, job.InPath, (IntPtr)65536) < Lib.Warn) throw Bad(a, job);
 
             var files = new Dictionary<string, string>();                 // name in the archive -> path on disk
+            var folders = new Dictionary<string, string>();
             var symlinks = new List<KeyValuePair<string, string>>();      // name -> target
             double size = new FileInfo(job.InPath).Length;
             var buf = new byte[1 << 16];
@@ -120,8 +121,7 @@ public static class Archives
                 if (name == "") continue;   // "./"
 
                 int type = Lib.archive_entry_filetype(e);
-                var path = Path.Combine(dir, name);
-                if (type == Lib.Dir) { Directory.CreateDirectory(path); continue; }
+                if (type == Lib.Dir) { Folder(folders, dir, name); continue; }
 
                 // Links are never created: they could point anywhere on the PC. Files they stand for are copied.
                 if (type == Lib.Symlink)
@@ -133,12 +133,12 @@ public static class Archives
                 if (hard != null && Lib.archive_entry_size(e) == 0)
                 {
                     string target;
-                    if (files.TryGetValue(Clean(hard), out target) && Clean(hard) != name) File.Copy(target, Place(files, dir, name), true);
+                    if (files.TryGetValue(Clean(hard), out target) && Clean(hard) != name) File.Copy(target, Place(files, folders, dir, name), true);
                     continue;
                 }
                 if (type != Lib.File && hard == null) continue;   // devices, pipes
 
-                path = Place(files, dir, name);
+                var path = Place(files, folders, dir, name);
                 using (var f = File.Create(path))
                     for (;;)
                     {
@@ -160,7 +160,7 @@ public static class Archives
             {
                 string target;
                 if (!files.TryGetValue(Resolve(link.Key, link.Value), out target)) return false;
-                if (!files.ContainsKey(link.Key)) File.Copy(target, Place(files, dir, link.Key));
+                if (!files.ContainsKey(link.Key)) File.Copy(target, Place(files, folders, dir, link.Key));
                 return true;
             }) > 0) job.Cancel.ThrowIfCancellationRequested();
 
@@ -172,19 +172,42 @@ public static class Archives
     }
 
     // libarchive ignores gzip's checksum, so damaged data would come out looking fine. .NET checks it.
+    // It stops after the first part, though, and a file can be several joined together (logs, bgzip).
     static void CheckGzip(Job job)
     {
         var buf = new byte[1 << 16];
-        try
+        using (var f = File.OpenRead(job.InPath))
+            for (long start = 0; start >= 0; )
+            {
+                f.Position = start;
+                uint size = 0;
+                try
+                {
+                    using (var z = new GZipStream(f, CompressionMode.Decompress, true))
+                        for (int n; (n = z.Read(buf, 0, buf.Length)) > 0; size += (uint)n) job.Cancel.ThrowIfCancellationRequested();
+                }
+                catch (InvalidDataException e) { throw Damaged(job, e.Message); }
+                start = NextGzip(job, f, start + 10, size, buf);
+            }
+    }
+
+    // A part ends with the size of its contents, and the next one starts with 1F 8B 08. -1 if there is none.
+    static long NextGzip(Job job, Stream f, long from, uint size, byte[] buf)
+    {
+        ulong want = 0x1F8B08, last = 0;
+        for (int i = 0; i < 4; i++) want |= (ulong)(byte)(size >> 8 * i) << 48 - 8 * i;
+        f.Position = from;
+        for (int n; (n = f.Read(buf, 0, buf.Length)) > 0; from += n)
         {
-            using (var z = new GZipStream(File.OpenRead(job.InPath), CompressionMode.Decompress))
-                while (z.Read(buf, 0, buf.Length) > 0) job.Cancel.ThrowIfCancellationRequested();
+            job.Cancel.ThrowIfCancellationRequested();
+            for (int i = 0; i < n; i++)
+                if ((last = (last << 8 | buf[i]) & 0xFFFFFFFFFFFFFF) == want) return from + i - 2;
         }
-        catch (InvalidDataException e) { throw Damaged(job, e.Message); }
+        return -1;
     }
 
     static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    static readonly Regex Device = new Regex(@"^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00B9\u00B2\u00B3]|lpt[0-9\u00B9\u00B2\u00B3])\s*(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    internal static readonly Regex Device = new Regex(@"^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00B9\u00B2\u00B3]|lpt[0-9\u00B9\u00B2\u00B3])\s*(\.|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // An archive name as a relative Windows path that can't leave the output folder.
     static string Clean(string name)
@@ -200,15 +223,38 @@ public static class Archives
     }
 
     // Where a file goes. Names that differ only in upper/lower case are different files elsewhere, so keep both.
-    static string Place(Dictionary<string, string> files, string dir, string name)
+    static string Place(Dictionary<string, string> files, Dictionary<string, string> folders, string dir, string name)
     {
         string path;
         if (files.TryGetValue(name, out path)) return path;   // same name again: the later one replaces it, like tar
-        var full = path = Path.Combine(dir, name);
+        int cut = name.LastIndexOf('\\');
+        if (cut >= 0) dir = Folder(folders, dir, name.Substring(0, cut));
+        var leaf = name.Substring(cut + 1);
+        path = Path.Combine(dir, leaf);
         for (int i = 1; File.Exists(path) || Directory.Exists(path); i++)
-            path = Path.Combine(Path.GetDirectoryName(full), Path.GetFileNameWithoutExtension(full) + " (" + i + ")" + Path.GetExtension(full));
-        Directory.CreateDirectory(Path.GetDirectoryName(path));
+            path = Path.Combine(dir, Path.GetFileNameWithoutExtension(leaf) + " (" + i + ")" + Path.GetExtension(leaf));
         return files[name] = path;
+    }
+
+    // Where a folder goes, created if needed. It gets another name if there is a file in its place ("photos" and "Photos/b.txt").
+    static string Folder(Dictionary<string, string> folders, string dir, string name)
+    {
+        string path;
+        if (folders.TryGetValue(name, out path)) return path;
+        var key = "";
+        foreach (var part in name.Split('\\'))
+        {
+            key += (key == "" ? "" : "\\") + part;
+            if (!folders.TryGetValue(key, out path))
+            {
+                path = Path.Combine(dir, part);
+                for (int i = 1; File.Exists(path) || i > 1 && Directory.Exists(path); i++) path = Path.Combine(dir, part + " (" + i + ")");
+                Directory.CreateDirectory(path);
+                folders[key] = path;
+            }
+            dir = path;
+        }
+        return dir;
     }
 
     static string Resolve(string link, string target)
@@ -620,24 +666,37 @@ static class DataFiles
         return sb.ToString();
     }
 
-    static List<List<string>> ReadTable(Job job, string s)
+    /// <summary>The cells of a CSV or TSV file.</summary>
+    public static List<List<string>> ReadTable(Job job, string s)
     {
-        char sep = '\t';
-        if (job.From == "csv")
+        var hint = Regex.Match(s, @"\Asep=([^\r\n""])(\r?\n|\r|\z)", RegexOptions.IgnoreCase);   // Excel's way to name the separator
+        if (hint.Success) return Cells(job, s.Substring(hint.Length), hint.Groups[1].Value[0], false);
+        if (job.From == "tsv")
         {
-            // The separator is whichever is most common in the first line, outside quotes.
-            var counts = new int[3];
-            bool q = false;
-            foreach (char c in s)
-            {
-                if (c == '"') q = !q;
-                if (q) continue;
-                if (c == '\n' || c == '\r') break;
-                int k = ",;\t".IndexOf(c);
-                if (k >= 0) counts[k]++;
-            }
-            sep = ",;\t"[Array.IndexOf(counts, counts.Max())];
+            var table = Cells(job, s, '\t', true);
+            if (!table.Any(r => r.Any(c => c.IndexOfAny(new[] { '\t', '\r', '\n' }) >= 0))) return table;
+            // A quoted value covers several cells or rows. If they line up better without it, the quotes were text (5" and 6").
+            var plain = Regex.Split(s.TrimEnd('\r', '\n'), "\r\n|\r|\n").Select(l => l.Split('\t').ToList()).ToList();
+            return plain[0].Count > 1 && plain.All(r => r.Count == plain[0].Count) ? plain : table;
         }
+        // The separator is whichever is most common in the first line, outside quotes.
+        const string separators = ",;\t|";
+        var counts = new int[separators.Length];
+        bool q = false;
+        foreach (char c in s)
+        {
+            if (c == '"') q = !q;
+            if (q) continue;
+            if (c == '\n' || c == '\r') break;
+            int k = separators.IndexOf(c);
+            if (k >= 0) counts[k]++;
+        }
+        return Cells(job, s, separators[Array.IndexOf(counts, counts.Max())], false);
+    }
+
+    /// <summary>looseQuotes: a quote mark that isn't properly closed is text. Otherwise it means the file is damaged.</summary>
+    public static List<List<string>> Cells(Job job, string s, char sep, bool looseQuotes)
+    {
         var table = new List<List<string>>();
         var row = new List<string>();
         var cell = new StringBuilder();
@@ -646,12 +705,21 @@ static class DataFiles
             cell.Clear();
             if (s[i] == '"')
             {
-                for (i++; ; i++)
+                int start = i, next;
+                bool closed = false;
+                for (i++; i < s.Length && !closed; i++)
                 {
-                    if (i >= s.Length) throw new FriendlyException("This file is damaged: a quoted value that starts on row " + (table.Count + 1) + " never ends.");
                     if (s[i] != '"') cell.Append(s[i]);
                     else if (i + 1 < s.Length && s[i + 1] == '"') { cell.Append('"'); i++; }
-                    else { i++; break; }
+                    else closed = true;
+                }
+                for (next = i; next < s.Length && s[next] == ' '; next++) { }
+                if (!closed || next < s.Length && s[next] != sep && s[next] != '\n' && s[next] != '\r')
+                {
+                    if (looseQuotes) { cell.Clear(); i = start; }
+                    // Closed by the stray quote of a later row, it would swallow every row in between.
+                    else if (!closed || cell.ToString().IndexOf('\n') >= 0)
+                        throw new FriendlyException("This file is damaged: a quoted value that starts on row " + (table.Count + 1) + " never ends.");
                 }
             }
             while (i < s.Length && s[i] != sep && s[i] != '\n' && s[i] != '\r') cell.Append(s[i++]);

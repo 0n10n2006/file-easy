@@ -93,7 +93,8 @@ static class Look
         f.BackColor = Color.White;
         f.FormBorderStyle = FormBorderStyle.FixedDialog;
         f.MaximizeBox = false;
-        f.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+        try { f.Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); }
+        catch (ArgumentException) { }   // started from a network share: do without
         f.StartPosition = FormStartPosition.CenterScreen;
     }
 }
@@ -163,6 +164,8 @@ public class ProgressWindow : Form
             {
                 // Linger briefly: when many files are selected, the other processes are still starting.
                 if (waiting.Count == 0 && !cancel.IsCancellationRequested) Monitor.Wait(waiting, 400);
+                // After a cancel, stay until no more files come in. Otherwise the next one would start a new queue for the rest.
+                if (cancel.IsCancellationRequested) while (Monitor.Wait(waiting, 1500)) { }
                 if (waiting.Count == 0 || cancel.IsCancellationRequested) { closing = true; break; }
                 next = waiting.Dequeue();
             }

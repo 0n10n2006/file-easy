@@ -1,4 +1,4 @@
-# Archives and data files. -Part archives | data | all
+# Archives and data files. -Part archives | data (JSON, XML and odd tables) | tables, tables2 (every CSV and TSV conversion) | all
 param([string]$Exe = "$PSScriptRoot\..\dist\FileEasy.exe", [string]$Part = 'all')
 . "$PSScriptRoot\common.ps1" $Exe
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -153,6 +153,53 @@ if ($Part -in 'all', 'archives') {
         Remove-Item -LiteralPath $o -Recurse
     }
 
+    Check 'a file and a folder that differ only in case' {
+        $c = Path 'clash.tar'
+        Write-Tar $c @(@('photos', '0', 'file'), @('Photos', '5', ''), @('Photos/b.txt', '0', 'b'), @('Photos/sub/c.txt', '0', 'c'), @('x/Y', '0', 'y'), @('x/y/z.txt', '0', 'z'), @('ok/1.txt', '0', '1'), @('OK/2.txt', '0', '2'))
+        $o = Convert $c 'folder'
+        $got = [IO.Directory]::GetFiles($o, '*', 'AllDirectories') | ForEach-Object { $_.Substring($o.Length + 1) + '=' + [IO.File]::ReadAllText($_) }
+        $want = 'photos=file', 'Photos (1)\b.txt=b', 'Photos (1)\sub\c.txt=c', 'x\Y=y', 'x\y (1)\z.txt=z', 'ok\1.txt=1', 'ok\2.txt=2'
+        Same (($got | Sort-Object -CaseSensitive) -join "`n") (($want | Sort-Object -CaseSensitive) -join "`n")
+        Remove-Item -LiteralPath $o -Recurse
+    }
+
+    # .gz files made of several parts: appended logs, and bgzip, which ends with an empty part.
+    function Gz([string]$Text) {
+        $m = New-Object IO.MemoryStream; $z = New-Object IO.Compression.GZipStream $m, ([IO.Compression.CompressionMode]::Compress), $true
+        $b = $utf8.GetBytes($Text); $z.Write($b, 0, $b.Length); $z.Dispose(); , $m.ToArray()
+    }
+    $one = Gz ('first ' * 30000); $two = Gz ('second ' * 30000)
+    $empty = [byte[]](0x1F, 0x8B, 8, 4, 0, 0, 0, 0, 0, 0xFF, 6, 0, 0x42, 0x43, 2, 0, 0x1B, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    foreach ($tail in @(), $empty) {
+        Check "gzip in parts, $($tail.Count) bytes after" {
+            $p = Path 'parts.txt.gz'; [IO.File]::WriteAllBytes($p, [byte[]]($one + $two + $one + $tail))
+            $o = Convert $p 'folder'; Same ([IO.File]::ReadAllText($o) -ceq (('first ' * 30000) + ('second ' * 30000) + ('first ' * 30000))) $true
+            Remove-Item -LiteralPath $o
+        }
+    }
+    foreach ($n in 1, 2, 3) {
+        Check "damage in part $n of a gzip file" {
+            $all = @($one.Clone(), $two.Clone(), $one.Clone()); $all[$n - 1][-6] = $all[$n - 1][-6] -bxor 1   # checksum
+            $p = Path 'badparts.txt.gz'; [IO.File]::WriteAllBytes($p, [byte[]]($all[0] + $all[1] + $all[2])); Refuse $p 'folder' 'damaged'
+        }
+    }
+
+    Check 'results get the permissions of their folder' {
+        $shared = Path 'shared'; [IO.Directory]::CreateDirectory($shared) | Out-Null
+        $acl = [IO.Directory]::GetAccessControl($shared)
+        $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-545'), 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+        [IO.Directory]::SetAccessControl($shared, $acl)
+        [IO.File]::Copy((Path 'a.zip'), "$shared\a.zip"); Put "$shared\fresh.txt" 'x'; Put "$shared\t.csv" "a,b`n1,2"
+        $rules = { param($f) (Get-Acl -LiteralPath $f).Access | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights) $($_.AccessControlType) $($_.IsInherited)" } | Sort-Object }
+        $source = (Get-Acl -LiteralPath "$shared\a.zip").Sddl
+        $want = (& $rules "$shared\fresh.txt") -join "`n"
+        if ($want -notmatch 'ReadAndExecute') { throw 'fixture' }
+        $o = Convert "$shared\a.zip" 'folder'
+        foreach ($f in (Convert "$shared\t.csv" 'json'), (Convert "$shared\a.zip" 'tar'), "$o\hello world.txt", "$o\sub\noise.bin") { Same ((& $rules $f) -join "`n") $want $f }
+        Same (Get-Acl -LiteralPath "$shared\a.zip").Sddl $source 'original'
+        Remove-Item -LiteralPath $shared -Recurse
+    }
+
     Check 'paths over 260 characters' {
         $long = (@('folder name that is quite long') * 12 -join '/') + '/f.txt'
         $p = Path 'long.zip'; $z = [IO.Compression.ZipFile]::Open($p, 'Create'); $z.CreateEntry($long) | Out-Null; $z.Dispose()
@@ -223,7 +270,7 @@ if ($Part -in 'all', 'archives') {
     }
 }
 
-if ($Part -in 'all', 'data') {
+if ($Part -in 'all', 'data', 'tables', 'tables2') {
     $rows = @(@('id', 'big', 'price', "n${e1}me", 'note'), @('007', '12345678901234567890', '1.10', $jp, "a,b;c`td"), @('', '-0', '1e5', 'say "hi"', "two`nlines"), @('3', '', 'TRUE', ' pad ', '=1+1'))
     function Quote($v, $sep) { if ($v -match "[`"`n$sep]") { '"' + $v.Replace('"', '""') + '"' } else { $v } }
     function Table($sep) { ($rows | ForEach-Object { ($_ | ForEach-Object { Quote $_ $sep }) -join $sep }) -join "`r`n" }
@@ -246,8 +293,10 @@ if ($Part -in 'all', 'data') {
     $want = ($rows | ForEach-Object { $_ -join '|' }) -join "`n"
     Put (Path 'comma.csv') (Table ','); Put (Path 'semi.csv') (Table ';'); Put (Path 'tabs.tsv') (Table "`t")
     [IO.File]::WriteAllText((Path 'bom.csv'), (Table ','), (New-Object Text.UTF8Encoding $true))
-    Test-Pairs (Path 'comma.csv'), (Path 'semi.csv'), (Path 'bom.csv'), (Path 'tabs.tsv') { param($out, $to)
-        if ($to -in 'csv', 'tsv', 'json', 'xml') { Same ((Read-Cells $out $to) -join "`n").Replace("`r`n", "`n") $want } }
+    $tables = switch ($Part) { 'data' { @() } 'tables' { 'comma.csv', 'semi.csv' } 'tables2' { 'bom.csv', 'tabs.tsv' } default { 'comma.csv', 'semi.csv', 'bom.csv', 'tabs.tsv' } }
+    if ($tables) { Test-Pairs ($tables | ForEach-Object { Path $_ }) { param($out, $to)
+        if ($to -in 'csv', 'tsv', 'json', 'xml') { Same ((Read-Cells $out $to) -join "`n").Replace("`r`n", "`n") $want } } }
+    if ($Part -like 'tables*') { Complete-Tests }
 
     function As([string]$Name, [string]$Text, [string]$To) {
         $p = Path $Name; Put $p $Text; $o = Convert $p $To
@@ -290,6 +339,15 @@ if ($Part -in 'all', 'data') {
     foreach ($c in @(('<!DOCTYPE a [<!ENTITY x SYSTEM "file:///c:/windows/win.ini">]><a>&x;</a>', 'DOCTYPE'), ('<a><b></a>', 'valid XML'), ('', 'valid XML'), (('<a>' * 3000 + '</a>' * 3000), 'nested'))) {
         $p = Path 'bad.xml'; Put $p $c[0]; Check "bad xml $($c[0].Substring(0, [Math]::Min(12, $c[0].Length)))" { Refuse $p 'json' $c[1] }
     }
+    foreach ($c in @('sep=;', ';'), @('sep=|', '|'), @('', '|')) {
+        Check "csv separated by $($c[1]) $($c[0])" { Same ((As 's.csv' ("$($c[0])`r`n".TrimStart() + "id$($c[1])name`r`n1$($c[1])a,b`r`n") 'json') -replace '\s', '') '[{"id":"1","name":"a,b"}]' }
+    }
+    Check 'tsv: quote marks that are just text' {
+        Same (As 'q.tsv' "n`tv`n1`t`"Weird Al`" Yankovic`n2`t`"5 inch pipe`n3`t`"a `"`"b`"`"`"`n4`t`"`"`n" 'csv') "n,v`n1,`"`"`"Weird Al`"`" Yankovic`"`n2,`"`"`"5 inch pipe`"`n3,`"a `"`"b`"`"`"`n4,"
+        Same (As 'q.tsv' "n`tv`n`"5 inch`t1`n6`t2`n7`t8`"`n" 'csv') "n,v`n`"`"`"5 inch`",1`n6,2`n7,`"8`"`"`""
+        Same (As 'q.tsv' "n`tv`n1`t`"two`nlines`"`n" 'csv') "n,v`n1,`"two`nlines`""
+    }
+    Check 'csv where two stray quotes would swallow rows' { $p = Path 'bad.csv'; Put $p "a,b`n1,`"5 inch`n2,x`n3,`"6 inch`n"; Refuse $p 'json' 'never ends' }
     Check 'csv with an unclosed quote' { $p = Path 'bad.csv'; Put $p "a,b`n`"x,1"; Refuse $p 'json' 'never ends' }
 }
 Complete-Tests

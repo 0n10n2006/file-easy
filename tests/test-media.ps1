@@ -139,6 +139,19 @@ if ($Part -in 'all', 'edge') {
     $dub = New-Fixture 'dub.mkv' "$V $A $surround -map 0 -map 1 -map 2 $H264 -c:a:0 aac -c:a:1 ac3"
     Test-One 'stereo + 5.1 tracks' $dub 'mp4' { param($i) Assert ($i.Audio.Count -eq 2 -and $i.Audio[1].Info -match ' 5\.1,') "$($i.Audio.Info)" }
 
+    # AVI has no timestamps: whatever starts late must still do so. The tone is the only sound, the white the only picture.
+    foreach ($late in 'sound', 'picture') {
+        $clip = Join-Path $Work "late $late.mkv"
+        $offsets = if ($late -eq 'sound') { 0, 2 } else { 2, 0 }
+        $r = FF -v error -itsoffset $offsets[0] -f lavfi -i color=white:s=320x240:r=25:d=4 -itsoffset $offsets[1] -f lavfi -i sine=440:r=44100:d=4 -map 0 -map 1 @($H264 -split ' ') '-c:a' aac $clip
+        Assert ($r.Code -eq 0) "late $late fixture: $($r.Text)"
+        Test-One "late $late" $clip 'avi' -Seconds 6 { param($i, $out)
+            $t = (FF -i $out -af silencedetect=n=-40dB:d=0.5 -vf blackdetect=d=0.5:pix_th=0.1 -f null -).Text
+            $quiet = [regex]::Match($t, 'silence_start: (-?[\d.]+)\s[\s\S]*?silence_end: ([\d.]+)')
+            if ($late -eq 'sound') { Assert ($quiet.Success -and [math]::Abs([double]$quiet.Groups[1].Value) -lt 0.2 -and [math]::Abs([double]$quiet.Groups[2].Value - 2) -lt 0.2) "sound starts at: $($quiet.Value)" }
+            else { Assert (!$quiet.Success -or [double]$quiet.Groups[1].Value -gt 3.5) "silence: $($quiet.Value)" } }
+    }
+
     $vfr = New-Fixture 'vfr.mkv' "$V -vf setpts=N/25/TB+0.02*mod(N\,2)/TB -fps_mode vfr $H264"
     foreach ($to in 'mp4', 'webm', 'avi', 'wmv', 'gif') { Test-One 'variable frame rate' $vfr $to -Sound $false }
 

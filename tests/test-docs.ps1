@@ -1,6 +1,7 @@
-# Documents. Each part finishes in under two minutes: Docx Doc Docm Rtf Odt Pdf Sheets Sheets2 Sheets3 Sheets4 Csv Csv2 Slides Slides2 Markup Markup2 Text Safety Open.
-# Run Open on its own: it checks that no Office program is left behind
-param([string]$Exe = "$PSScriptRoot\..\dist\FileEasy.exe", [string]$Part)
+# Documents. Each part finishes in under two minutes: Docx Doc Docm Rtf Odt Pdf Sheets Sheets2 Sheets3 Sheets4 Csv Csv2 Slides Slides2 Markup Markup2 Text Text2 Safety Open.
+# Run Open on its own: it checks that no Office program is left behind.
+# Libre needs -ProgramFiles, the folder that holds LibreOffice\program\soffice.exe (an unpacked copy will do).
+param([string]$Exe = "$PSScriptRoot\..\dist\FileEasy.exe", [string]$Part, [string]$ProgramFiles = $env:ProgramFiles)
 . "$PSScriptRoot\common.ps1" -Exe $Exe
 Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
 $pdftotext = @(Get-Command pdftotext -ErrorAction SilentlyContinue | ForEach-Object Source) + "$env:ProgramFiles\Git\mingw64\bin\pdftotext.exe" | Select-Object -First 1
@@ -104,6 +105,10 @@ switch ($Part) {
             $b = $x.Workbooks.Add(-4167); $b.Worksheets.Item(1).Name = 'One'; $b.Worksheets.Item(1).Range('B2').Value2 = $marker
             [void]$b.Worksheets.Add(); $s = $b.Worksheets.Add(); $s.Name = "T$([char]0xFC)r <2>"; $s.Range('C3').Value2 = 46016.5; $s.Range('C3').NumberFormat = 'dd/mm/yyyy hh:mm'; $s.Range('D3').Value2 = 1.25; $s.Range('D3').NumberFormat = '[h]:mm'
             $b.SaveAs("$safe\many.xlsx", 51); $b.Close($false)
+            $b = $x.Workbooks.Add(-4167); $b.Worksheets.Item(1).Name = '_30'
+            foreach ($n in '>30', '<30', '_30 (2)', 'COM1') { $s = $b.Worksheets.Add(); $s.Name = $n }
+            foreach ($s in $b.Worksheets) { $s.Range('A1').Value2 = 'sep=;'; $s.Range('A2').Value2 = "is $($s.Name)"; $s.Range('B2').Value2 = 0.5; $s.Range('B2').NumberFormat = '[h]:mm' }
+            $b.SaveAs("$safe\alike.xlsx", 51); $b.Close($false)
             $b = $x.Workbooks.Add(-4167); $s = $b.Worksheets.Item(1); $s.Range('A1:AN30').Value2 = 'wide cell'; $s.Range('AN1').Value2 = 'LAST'; $b.SaveAs("$safe\wide.xlsx", 51); $b.Close($false)
             $b = $x.Workbooks.Add(-4167); $b.SaveAs("$safe\empty.xlsx", 51); $b.Close($false)
         }
@@ -121,6 +126,10 @@ switch ($Part) {
                 $d = Convert-Ok "$Work\many.xlsx" 'csv'; $names = (Get-ChildItem -LiteralPath $d | ForEach-Object Name) -join '|'
                 if ($names -ne "One.csv|T$([char]0xFC)r _2_.csv") { throw $names }
                 [IO.File]::ReadAllLines("$d\One.csv")[1] -eq ",$marker" -and [IO.File]::ReadAllLines("$d\T$([char]0xFC)r _2_.csv")[2] -eq ',,2025-12-25 12:00:00,30:00'
+            }
+            Check 'sheets whose names become alike' {
+                $d = Convert-Ok "$Work\alike.xlsx" 'csv'; $got = [IO.Directory]::GetFiles($d) | ForEach-Object { [IO.File]::ReadAllLines($_)[1] } | Sort-Object
+                if (($got -join '|') -ne ((('_30', '>30', '<30', '_30 (2)', 'COM1' | ForEach-Object { "is $_,12:00" }) | Sort-Object) -join '|')) { throw ($got -join '|') }
             }
             Check 'wide sheet fits one page' { $p = Convert-Ok "$Work\wide.xlsx" 'pdf'; Assert-Has $p 'LAST'; ((Read-Any $p) -split "`f").Count -eq 2 }
             foreach ($f in 'locked.xlsx', 'locked.xls') { Check $f { Assert-Fails "$Work\$f" 'pdf' 'password-protected' } }
@@ -144,6 +153,9 @@ switch ($Part) {
         $bom = Write-Text 'bom.csv' "a;b`n$marker;1,5`n" (New-Object Text.UTF8Encoding $true)
         $ansi = Write-Text 'ansi.csv' "a;b`n$marker;1,5`n" ([Text.Encoding]::GetEncoding(1252))
         foreach ($f in $bom, $ansi) { Check "$([IO.Path]::GetFileName($f)) semicolons" { $x = Convert-Ok $f 'xlsx'; $s = Read-Zip $x '*sharedStrings.xml'; $s.Contains(">$marker<") -and $s.Contains('>1,5<') -and !$s.Contains([string][char]0xFEFF) } }
+        Check 'tsv quote marks that are just text' { $x = Convert-Ok (Write-Text 'q.tsv' "n`tv`n1`t${q}Weird Al${q} Yankovic`n2`t${q}5 inch`n3`tlast`n") 'xlsx'; $s = Read-Zip $x '*sharedStrings.xml'; $s.Contains(">${q}Weird Al${q} Yankovic<") -and $s.Contains(">${q}5 inch<") -and $s.Contains('>last<') }
+        Check 'csv with a stray quote' { Assert-Fails (Write-Text 'stray.csv' "id,name`n1,${q}5 inch pipe`n2,bolt`n3,nut`n") 'xlsx' 'never ends' }
+        Check 'line breaks in cells' { $s = Read-Zip (Convert-Ok (Write-Text 'lines.csv' "a,b`r`n1,${q}two`r`nlines${q}`r`n") 'xlsx') '*sharedStrings.xml'; $s -match 'two\r?\nlines' -and $s -notmatch '_x000D_' }
         $long = Write-Text 'long.csv' ("a,b`n" + ('word ' * 300) + ",END`n")
         Check 'long text is not ####' { $p = Convert-Ok $long 'pdf'; Assert-Has $p 'word word', 'END'; (Read-Any $p) -notmatch '##' }
         $none = Write-Text 'none.csv' ''
@@ -193,7 +205,9 @@ switch ($Part) {
         }
         Test-Pairs $files { param($path, $to) Assert-Has $path 'Heading', $marker }
     }
-    'Text' {
+    { $_ -in 'Text', 'Text2' } {
+        [void](New-Png 'e.png')
+        if ($Part -eq 'Text') {
         $txt = Write-Text 'plain.txt' "$marker`r`n    indented *not* <b>markup</b> # x`r`nthird line $cjk`r`n`r`nnew block`r`n"
         Test-Pairs $txt { param($path, $to) Assert-Has $path $marker, 'indented *not* <b>markup</b> # x', $cjk, 'new block' }
         Check 'txt keeps line breaks' {
@@ -202,10 +216,25 @@ switch ($Part) {
         }
         $sjis = Write-Text 'legacy.html' "<html><head><meta charset=`"shift_jis`"></head><body>$cjk</body></html>" ([Text.Encoding]::GetEncoding(932))
         Check 'old page encodings' { Assert-Has (Convert-Ok $sjis 'txt') $cjk }
-        [void](New-Png 'e.png'); $embedded = Write-Text 'embedded.html' "<p>$marker</p><img src='data:image/png;base64,$([Convert]::ToBase64String([IO.File]::ReadAllBytes("$Work\e.png")))'>"
+        $embedded = Write-Text 'embedded.html' "<p>$marker</p><img src='data:image/png;base64,$([Convert]::ToBase64String([IO.File]::ReadAllBytes("$Work\e.png")))'>"
         Check 'pictures already inside a page' { [IO.File]::ReadAllText((Convert-Ok $embedded 'pdf'), [Text.Encoding]::GetEncoding(28591)) -match '/Subtype\s*/Image' }
         $yaml = Write-Text 'yaml.md' "---`ntitle: Broken: yaml`n---`n`n$marker`n"
         Check 'invalid front matter' { Assert-Has (Convert-Ok $yaml 'docx') $marker }
+        }
+        else {
+
+        $semi = [IO.Directory]::CreateDirectory("$Work\a;b $cjk").FullName; [IO.File]::Copy("$Work\e.png", "$semi\p q.png")
+        $m = Write-Text "a;b $cjk\m.md" "$marker`n`n![x](p%20q.png)`n"
+        foreach ($to in 'html', 'docx', 'pdf') { Check "picture in a folder with ; -> $to" { $o = Convert-Ok $m $to; if ($to -eq 'docx') { [bool](Read-Zip $o 'word/media/*') } else { [IO.File]::ReadAllText($o, [Text.Encoding]::GetEncoding(28591)) -match 'data:image/png|/Subtype\s*/Image' } } }
+
+        [void][IO.Directory]::CreateDirectory("$Work\css\deep")
+        [void](Write-Text 'css\a.css' "@charset `"utf-8`"; /* @import `"no.css`"; */ @import url(deep/b.css);`n@import 'screen.css' screen;`n@import `"print.css`" print;`n.a{display:none}")
+        [void](Write-Text 'css\deep\b.css' "@import `"../a.css`"; @import url( `"c.css`" ); .b{display:none}"); [void](Write-Text 'css\deep\c.css' '.c{display:none}')
+        [void](Write-Text 'css\no.css' 'p{display:none}'); [void](Write-Text 'css\screen.css' 'p{display:none}'); [void](Write-Text 'css\print.css' '.d{display:none}')
+        $body = "<p>$marker</p>" + (-join ('a', 'b', 'c', 'd' | ForEach-Object { "<p class=$_>HIDE$_</p>" })) + '<pre>@import "css/no.css";</pre>'
+        foreach ($head in '<link rel=stylesheet href=css/a.css>', '<style>@import "css/a.css";</style>') {
+            Check "style sheets that load others: $head" { $o = Convert-Ok (Write-Text 'imports.html' "<!doctype html><html><head>$head</head><body>$body</body></html>") 'pdf'; Assert-Has $o $marker, '@import "css/no.css";'; if ((Read-Any $o) -match 'HIDE.') { throw "still there: $($Matches[0])" } }
+        }
 
         [void](New-Png 'pic a.png')
         $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Loopback, 0); $listener.Start(); $u = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
@@ -229,6 +258,7 @@ switch ($Part) {
             }
             Check 'nothing was fetched' { !$listener.Pending() }
         } finally { $listener.Stop() }
+        }
     }
     'Safety' {
         $png = New-Png 'p.png'
@@ -300,6 +330,51 @@ switch ($Part) {
             foreach ($i in 1..30) { $left = @(Get-CimInstance Win32_Process -Filter "Name='WINWORD.EXE' or Name='EXCEL.EXE' or Name='POWERPNT.EXE'" | Where-Object CommandLine -match 'automation'); if (!$left) { return $true }; Start-Sleep 1 }
             throw ($left | ForEach-Object { "$($_.Name) $($_.ProcessId) $($_.CreationDate)" })
         }
+    }
+    { $_ -in 'Libre', 'Libre2' } {   # called directly, because with Office installed the app never gets here
+        if (!(Test-Path "$ProgramFiles\LibreOffice\program\soffice.exe")) { throw "No LibreOffice in $ProgramFiles" }
+        $env:ProgramW6432 = $ProgramFiles
+        $asm = [Reflection.Assembly]::LoadFrom($Exe)
+        $run = $asm.GetType('Documents').GetMethod('LibreOffice', [Reflection.BindingFlags]'NonPublic, Static')
+        function New-Job($File, $To, $Seconds = 0) {
+            $job = New-Object ($asm.GetType('Job')) $File, $To; $job.Dir = [IO.Directory]::CreateDirectory("$Work\job $([guid]::NewGuid())").FullName
+            $job.In = "in.$($job.From)"; $job.Out = "out.$To"; [IO.File]::Copy($File, $job.InPath)
+            if ($Seconds) { $cts = New-Object Threading.CancellationTokenSource; $job.Cancel = $cts.Token; $cts.CancelAfter($Seconds * 1000) }
+            $job
+        }
+        function Soffice($Job) { @(Get-CimInstance Win32_Process -Filter "Name like 'soffice%'" | Where-Object CommandLine -like "*$(($Job.Dir -split 'job ')[-1])*") }
+        $safe = "$env:TEMP\fe-$PID"; [void][IO.Directory]::CreateDirectory($safe)
+        Use-Office Excel {
+            param($x) $x.DisplayAlerts = $false
+            $b = $x.Workbooks.Add(-4167); $b.Worksheets.Item(1).Name = 'One'; $b.Worksheets.Item(1).Range('A1').Value2 = $marker; $b.SaveAs("$safe\one.xlsx", 51)
+            foreach ($n in 'Two & 2', "T$([char]0xFC)r 3", 'Empty') { $s = $b.Worksheets.Add(); $s.Name = $n; if ($n -ne 'Empty') { $s.Range('A1').Value2 = "$marker $n" } }
+            $b.SaveAs("$safe\many.xlsx", 51); $b.Worksheets.Item(2).Name = '<3>'; $b.SaveAs("$safe\odd.xlsx", 51); $b.Close($false)
+        }
+        Get-ChildItem $safe | ForEach-Object { [IO.File]::Copy($_.FullName, "$Work\$($_.Name)") }; Remove-Item $safe -Recurse
+        if ($Part -eq 'Libre') {
+        Check 'sheet name that is no file name -> csv' { $job = New-Job "$Work\odd.xlsx" 'csv'; try { [void]$run.Invoke($null, [object[]]@($job.PSObject.BaseObject)); throw 'no error' } catch { if ("$($_.Exception.InnerException.Message)" -notlike '*rename it*') { throw } } }
+        Check 'every sheet -> csv' {
+            $job = New-Job "$Work\many.xlsx" 'csv'; [void]$run.Invoke($null, [object[]]@($job.PSObject.BaseObject))
+            $got = [IO.Directory]::GetFiles($job.OutDir) | ForEach-Object { "$([IO.Path]::GetFileName($_)): $([IO.File]::ReadAllText($_).Trim())" } | Sort-Object
+            Write-Host "     $($got -join ' | ')"
+            if (@($got).Count -ne 3 -or ($got -join '') -notmatch 'One\.csv' -or @($got -match [regex]::Escape($marker)).Count -ne 3) { throw 'sheets missing' }
+        }
+        Check 'one sheet -> csv' { $job = New-Job "$Work\one.xlsx" 'csv'; [void]$run.Invoke($null, [object[]]@($job.PSObject.BaseObject)); [IO.File]::ReadAllText($job.OutPath).Trim() -eq $marker }
+        }
+        else {
+        foreach ($to in 'pdf', 'ods', 'html') { Check "workbook -> $to" { $job = New-Job "$Work\one.xlsx" $to; [void]$run.Invoke($null, [object[]]@($job.PSObject.BaseObject)); Assert-Has $job.OutPath $marker } }
+        $doc = Convert-Ok (Write-Text 'd.md' "# Heading`n`n$marker`n") 'docx'
+        foreach ($to in 'pdf', 'odt', 'rtf', 'txt') { Check "docx -> $to" { $job = New-Job $doc $to; [void]$run.Invoke($null, [object[]]@($job.PSObject.BaseObject)); Assert-Has $job.OutPath $marker } }
+        }
+        if ($Part -eq 'Libre') { Check 'cancelling stops LibreOffice' {
+            $big = Convert-Ok (Write-Text 'big.md' ((1..20000 | ForEach-Object { "Paragraph $_ $marker`n" }) -join "`n")) 'docx'
+            $job = New-Job $big 'pdf' 8; $clock = [Diagnostics.Stopwatch]::StartNew()
+            $seen = Start-Job { param($id) foreach ($i in 1..14) { if (Get-CimInstance Win32_Process -Filter "Name='soffice.bin'" | Where-Object CommandLine -like "*$id*") { return 'seen' }; Start-Sleep -Milliseconds 500 } } -ArgumentList ($job.Dir -split 'job ')[-1]
+            try { [void]$run.Invoke($null, [object[]]@($job.PSObject.BaseObject)); throw 'finished too soon to tell' } catch { if ("$($_.Exception.InnerException.GetType())" -ne 'System.OperationCanceledException') { throw } }
+            if ($clock.Elapsed.TotalSeconds -gt 12) { throw "took $($clock.Elapsed.TotalSeconds) s" }
+            if ((Receive-Job $seen -Wait) -ne 'seen') { throw 'LibreOffice had not started yet, so this proves nothing' }
+            if (Soffice $job) { throw "still running: $((Soffice $job).Name)" }
+        } }
     }
     default { throw "Unknown part $Part" }
 }

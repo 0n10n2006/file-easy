@@ -83,7 +83,7 @@ public static class Documents
                 book.CheckCompatibility = false;
                 if (job.To == "xlsx" || job.To == "ods") book.SaveAs(Filename: Path.Combine(dir, job.Out), FileFormat: job.To == "xlsx" ? 51 : 60, AddToMru: false);
                 else if (job.To == "pdf") ExcelPdf(job, app, book, Path.Combine(dir, job.Out));
-                else WriteSheets(job, app, book, Path.Combine(dir, "shown.csv"));
+                else WriteSheets(job, app, book, Path.Combine(dir, "shown.txt"));
             }
             finally { book.Close(SaveChanges: false); }
         });
@@ -119,7 +119,7 @@ public static class Documents
         {
             job.Cancel.ThrowIfCancellationRequested();
             if (sheet.Visible == -1 && app.WorksheetFunction.CountA(sheet.Cells) > 0)
-                tables.Add(new KeyValuePair<string, List<string[]>>((string)sheet.Name, ReadCells(book, sheet, job.To == "html", scratch)));
+                tables.Add(new KeyValuePair<string, List<string[]>>((string)sheet.Name, ReadCells(job, book, sheet, job.To == "html", scratch)));
         }
         if (tables.Count == 0) throw new FriendlyException("There is no data in this workbook.");
 
@@ -137,10 +137,14 @@ public static class Documents
             File.WriteAllText(job.OutPath, html + "</body></html>\n");
             return;
         }
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in tables)
         {
             var name = string.Concat(t.Key.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).TrimEnd('.', ' ');
-            var path = tables.Count == 1 ? job.OutPath : Path.Combine(job.OutDir, name + ".csv");
+            if (Archives.Device.IsMatch(name)) name = "_" + name;
+            var free = name;
+            for (int i = 2; !used.Add(free); i++) free = name + " (" + i + ")";   // "<30" and ">30" both become "_30"
+            var path = tables.Count == 1 ? job.OutPath : Path.Combine(job.OutDir, free + ".csv");
             // With a byte order mark, or Excel shows accents as garbage when the file is opened again.
             File.WriteAllLines(path, t.Value.Select(r => string.Join(",", r.Select(CsvField))), new UTF8Encoding(true));
         }
@@ -149,7 +153,7 @@ public static class Documents
     static string CsvField(string s) { return s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0 ? s : "\"" + s.Replace("\"", "\"\"") + "\""; }
 
     // Excel's own CSV export writes what the cell shows (1.23E+12). Take the real values, and that only where it's better.
-    static List<string[]> ReadCells(dynamic book, dynamic sheet, bool asShown, string scratch)
+    static List<string[]> ReadCells(Job job, dynamic book, dynamic sheet, bool asShown, string scratch)
     {
         try { sheet.UsedRange.Columns.AutoFit(); } catch (COMException) { }   // narrow columns show "####". Protected sheets refuse
         dynamic used = sheet.UsedRange;
@@ -157,8 +161,8 @@ public static class Documents
         dynamic range = sheet.Range[sheet.Cells[1, 1], sheet.Cells[rows, Math.Max(cols, 2)]];   // two columns or more: a single cell is not returned as an array
         object[,] typed = range.Value, raw = range.Value2;
         sheet.Activate();
-        book.SaveAs(Filename: scratch, FileFormat: 62, AddToMru: false);
-        var shown = ParseCsv(ReadText(scratch), ',');
+        book.SaveAs(Filename: scratch, FileFormat: 42, AddToMru: false);     // Unicode text, tab separated: every version of Excel has it
+        var shown = DataFiles.Cells(job, ReadText(scratch), '\t', true);
         var result = new List<string[]>();
         for (int r = 1; r <= rows; r++)
         {
@@ -169,7 +173,7 @@ public static class Documents
                 if (typed[r, c] is DateTime) v = typed[r, c];
                 var date = v as DateTime?;
                 int y = r - top, x = c - left;                      // the export starts at the first used cell, not at A1
-                var text = y >= 0 && x >= 0 && y < shown.Count && x < shown[y].Length ? shown[y][x] : "";
+                var text = y >= 0 && x >= 0 && y < shown.Count && x < shown[y].Count ? shown[y][x] : "";
                 if (v is int || (date != null && (asShown || date.Value.Year < 1901)) || (v is double && (asShown || text.Contains(":")) && !Regex.IsMatch(text, @"^#|E[+-][0-9]")))
                     row[c - 1] = text;                                                           // errors, times and durations
                 else if (date != null) row[c - 1] = date.Value.ToString(date.Value.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
@@ -192,8 +196,9 @@ public static class Documents
     // Excel guesses types when it opens a CSV itself and ruins 007, long IDs and dates, so the cells are filled in here.
     static dynamic FromCsv(Job job, dynamic app)
     {
-        var rows = ParseCsv(ReadText(job.InPath), job.From == "tsv" ? '\t' : '\0');
-        int cols = rows.Count == 0 ? 0 : rows.Max(r => r.Length);
+        var rows = DataFiles.ReadTable(job, ReadText(job.InPath));
+        foreach (var r in rows) for (int c = 0; c < r.Count; c++) r[c] = r[c].Replace("\r\n", "\n");   // how Excel breaks lines in a cell
+        int cols = rows.Count == 0 ? 0 : rows.Max(r => r.Count);
         if (cols == 0) throw new FriendlyException("This file is empty.");
         if (rows.Count > 1048576 || cols > 16384) throw new FriendlyException("This file has more rows or columns than Excel can hold.");
         if (rows.Any(r => r.Any(c => c.Length > 32767))) throw new FriendlyException("A cell in this file has more text than Excel can hold.");
@@ -203,7 +208,7 @@ public static class Documents
         var formats = new string[cols];
         for (int c = 0; c < cols; c++)
         {
-            formats[c] = NumberFormat(rows.Skip(1).Where(r => c < r.Length && r[c] != "").Select(r => r[c]));
+            formats[c] = NumberFormat(rows.Skip(1).Where(r => c < r.Count && r[c] != "").Select(r => r[c]));
             sheet.Range[sheet.Cells[1, c + 1], sheet.Cells[rows.Count, c + 1]].NumberFormat = formats[c] ?? "@";
             if (NumberFormat(rows[0].Skip(c).Take(1)) != formats[c]) sheet.Cells[1, c + 1].NumberFormat = "@";
         }
@@ -214,7 +219,7 @@ public static class Documents
             int n = Math.Min(block, rows.Count - start);
             var cells = new object[n, cols];
             for (int r = 0; r < n; r++)
-                for (int c = 0; c < rows[start + r].Length; c++)
+                for (int c = 0; c < rows[start + r].Count; c++)
                 {
                     var s = rows[start + r][c];
                     if (s == "") continue;
@@ -244,38 +249,6 @@ public static class Documents
         }
         if (count == 0 || (min != max && trailingZero)) return null;   // 1.9 and 1.10 are versions, not numbers
         return min != max ? "General" : max == 0 ? "0" : "0." + new string('0', max);
-    }
-
-    static List<string[]> ParseCsv(string text, char separator)
-    {
-        var hint = Regex.Match(text, @"\Asep=(.)\r?\n");
-        if (hint.Success) { text = text.Substring(hint.Length); separator = hint.Groups[1].Value[0]; }
-        if (separator == '\0')
-        {
-            var first = Regex.Replace(text, "\"[^\"]*\"", "").Split('\n')[0];
-            separator = new[] { ',', ';', '\t', '|' }.OrderByDescending(d => first.Count(c => c == d)).First();
-        }
-        var rows = new List<string[]>();
-        var row = new List<string>();
-        var cell = new StringBuilder();
-        bool quoted = false;
-        for (int i = 0; i < text.Length; i++)
-        {
-            var c = text[i];
-            if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') continue;
-            if (quoted)
-            {
-                if (c != '"') cell.Append(c);
-                else if (i + 1 < text.Length && text[i + 1] == '"') { cell.Append(c); i++; }
-                else quoted = false;
-            }
-            else if (c == '"' && cell.Length == 0) quoted = true;
-            else if (c == separator) { row.Add(cell.ToString()); cell.Clear(); }
-            else if (c == '\n' || c == '\r') { row.Add(cell.ToString()); cell.Clear(); rows.Add(row.ToArray()); row.Clear(); }
-            else cell.Append(c);
-        }
-        if (cell.Length > 0 || row.Count > 0) { row.Add(cell.ToString()); rows.Add(row.ToArray()); }
-        return rows;
     }
 
     static void PowerPoint(Job job)
@@ -447,14 +420,24 @@ public static class Documents
 
     // ---------------------------------------------------------------- LibreOffice, Pandoc, Edge
 
-    // Only used when Microsoft Office isn't installed. Not tested.
+    // Only used when Microsoft Office isn't installed.
     static void LibreOffice(Job job)
     {
         CheckFile(job);
-        var filter = job.To == "txt" ? "txt:Text (encoded):UTF8" : job.To == "csv" ? "csv:Text - txt - csv (StarCalc):44,34,76" : job.To;
-        job.Run(Soffice, new[] { "-env:UserInstallation=" + new Uri(Path.Combine(job.Dir, "lo")).AbsoluteUri, "--headless", "--norestore", "--convert-to", filter, "--outdir", ".", job.In }, null, 600);
+        var filter = job.To == "txt" ? "txt:Text (encoded):UTF8" : job.To == "csv" ? "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,false,false,-1" : job.To;   // -1: every sheet, as in-<name>.csv
+        try { job.Run(Soffice, new[] { "-env:UserInstallation=" + new Uri(Path.Combine(job.Dir, "lo")).AbsoluteUri, "--headless", "--norestore", "--convert-to", filter, "--outdir", ".", job.In }, null, 600); }
+        catch (FriendlyException e)
+        {
+            // It names the files after the sheets, and gives up on characters that Windows doesn't allow.
+            if (job.To != "csv" || !Directory.EnumerateFiles(job.Dir, "in-*.csv").Any()) throw;
+            throw new FriendlyException("LibreOffice couldn't save every sheet. If the name of a sheet contains < > | or a quote mark, rename it and try again.", e.Details);
+        }
         var made = Path.Combine(job.Dir, "in." + job.To);
         if (File.Exists(made)) File.Move(made, job.OutPath);
+        if (job.To != "csv" || File.Exists(job.OutPath)) return;
+        var sheets = Directory.GetFiles(job.Dir, "in-*.csv").Where(f => ReadText(f).Trim() != "").ToArray();   // like Excel: no files for empty sheets
+        if (sheets.Length == 0) throw new FriendlyException("There is no data in this workbook.");
+        foreach (var f in sheets) File.Move(f, sheets.Length == 1 ? job.OutPath : Path.Combine(job.OutDir, Path.GetFileName(f).Substring(3)));
     }
 
     static void Pandoc(Job job, string input, string from, string to, string output)
@@ -467,11 +450,13 @@ public static class Documents
             File.WriteAllText(Path.Combine(job.Dir, "source"), ReadText(Path.Combine(job.Dir, input)));
             input = "source";
         }
-        File.WriteAllText(Path.Combine(job.Dir, "safe.lua"), Filter);
+        var folder = Path.GetDirectoryName(job.Source);
+        var split = folder.Contains(";");      // --resource-path is a list, separated by ";". The filter goes to such a folder itself
+        File.WriteAllText(Path.Combine(job.Dir, "safe.lua"), Filter.Replace("SOURCE_FOLDER", split ? folder.Replace('\\', '/') : "."));
         File.WriteAllText(Path.Combine(job.Dir, "head.html"), Css);
         var reader = from == "docm" ? "docx" : from == "md" || from == "markdown" ? "gfm" : from == "htm" ? "html" : from == "tex" ? "latex" : from;
         // The sandbox stops documents from reading other files or the internet. The filter lets in local pictures only.
-        var args = new List<string> { "--sandbox", "--standalone", "--wrap=none", "--lua-filter=safe.lua", "--resource-path=" + Path.GetDirectoryName(job.Source),
+        var args = new List<string> { "--sandbox", "--standalone", "--wrap=none", "--lua-filter=safe.lua", "--resource-path=" + (split ? "." : folder),
             "-M", "fallback=" + Title(job), "-t", to == "txt" ? "plain" : to == "md" ? "gfm" : to, "-o", output, input };
         if (to.StartsWith("html")) args.AddRange(new[] { "--embed-resources", "--mathml", "-H", "head.html" });
         if (to == "md" && (container || from == "ipynb")) args.Add("--extract-media=images");
@@ -517,7 +502,7 @@ function Pandoc(doc)
       if FORMAT:match('html') and harmless[e.text:match('^</?(%a+)>$')] then return end
       return pandoc.utils.blocks_to_inlines(parse(e))
     end }
-  return pandoc.mediabag.fill(doc:walk { Image = image })
+  return pandoc.system.with_working_directory(""SOURCE_FOLDER"", function() return pandoc.mediabag.fill(doc:walk { Image = image }) end)
 end
 ";
 
@@ -569,10 +554,11 @@ blockquote { border-left: 3px solid #c8c8c8; margin-left: 0; padding-left: 1em; 
     // Local pictures and style sheets are put into the page, so that Edge can be denied every file and address.
     static string Inline(string html, string folder)
     {
+        html = Replace(html, @"(<style\b[^>]*>)([\s\S]*?)(?=</style)", m => m.Groups[1].Value + Imports(m.Groups[2].Value, folder, new HashSet<string>()));
         html = Replace(html, @"<link\b[^>]*?\bhref\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))[^>]*>", m =>
         {
             var path = m.Value.IndexOf("stylesheet", StringComparison.OrdinalIgnoreCase) < 0 ? null : LocalFile(m, folder);
-            return path == null ? "" : "<style>" + InlineUrls(ReadText(path), Path.GetDirectoryName(path)).Replace("</", "<\\/") + "</style>";
+            return path == null ? "" : "<style>" + StyleSheet(path, new HashSet<string>()) + "</style>";
         });
         html = Replace(html, @"\bsrcset\s*=\s*(""[^""]*""|'[^']*')", m => "");
         html = Replace(html, @"(?<=<img\b[^>]*?\s)src\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))", m =>
@@ -581,6 +567,27 @@ blockquote { border-left: 3px solid #c8c8c8; margin-left: 0; padding-left: 1em; 
             return path == null ? m.Value : "src=\"" + DataUri(path) + "\"";
         });
         return InlineUrls(html, folder);
+    }
+
+    static string StyleSheet(string path, HashSet<string> seen)
+    {
+        var folder = Path.GetDirectoryName(path);
+        return InlineUrls(Imports(ReadText(path), folder, seen), folder).Replace("</", "<\\/");
+    }
+
+    // Puts the style sheets that this one loads in place of the @import rules. seen stops circles.
+    static string Imports(string css, string folder, HashSet<string> seen)
+    {
+        if (css.IndexOf("@import", StringComparison.OrdinalIgnoreCase) < 0) return css;
+        css = Replace(css, @"/\*[\s\S]*?\*/", m => " ");
+        return Replace(css, @"@import\s*(?:url\(\s*)?(?:""([^""]*)""|'([^']*)'|([^\s;""')]+))\s*\)?([^;{}]*)(?:;|\z)", m =>
+        {
+            var path = LocalFile(m, folder);
+            var media = m.Groups[4].Value.Trim();
+            if (path == null || !seen.Add(Path.GetFullPath(path).ToLowerInvariant() + "|" + media)) return "";
+            var sheet = StyleSheet(path, seen);
+            return media == "" || Regex.IsMatch(media, @"^(layer|supports)\b", RegexOptions.IgnoreCase) ? sheet : "@media " + media + " {\n" + sheet + "\n}";
+        });
     }
 
     static string InlineUrls(string css, string folder)

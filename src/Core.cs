@@ -7,14 +7,16 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
 [assembly: TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 [assembly: AssemblyTitle("FileEasy")]
 [assembly: AssemblyProduct("FileEasy")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 /// <summary>An error whose message is written for the person using the app.</summary>
 public class FriendlyException : Exception
@@ -115,7 +117,7 @@ public class Job
         var folder = Path.GetDirectoryName(Source);
         // Work on the same drive as the result, so finishing is an instant rename.
         var tempRoot = Path.GetTempPath();
-        if (!string.Equals(Path.GetPathRoot(tempRoot), Path.GetPathRoot(Source), StringComparison.OrdinalIgnoreCase)) tempRoot = folder;
+        if (!SameVolume(tempRoot, folder)) tempRoot = folder;
         Dir = Path.Combine(tempRoot, "~fileeasy-" + Guid.NewGuid().ToString("N").Substring(0, 12));
         try
         {
@@ -164,9 +166,49 @@ public class Job
         {
             var target = Path.Combine(folder, name + (i == 0 ? "" : " (" + i + ")") + ext);
             if (File.Exists(target) || Directory.Exists(target)) continue;
-            try { move(target); return target; }
-            catch (IOException) { if (!File.Exists(target) && !Directory.Exists(target)) throw; }
+            try { move(target); }
+            catch (IOException) { if (!File.Exists(target) && !Directory.Exists(target)) throw; continue; }
+            InheritPermissions(target, folder);
+            return target;
         }
+    }
+
+    // A moved file keeps the permissions of the private folder it was made in, which would lock out others in a shared folder.
+    static void InheritPermissions(string path, string folder)
+    {
+        try
+        {
+            // With nothing to inherit, resetting would leave a file that nobody can open.
+            if (!Directory.GetAccessControl(folder, AccessControlSections.Access).GetAccessRules(true, true, typeof(SecurityIdentifier))
+                .Cast<FileSystemAccessRule>().Any(r => r.InheritanceFlags != InheritanceFlags.None)) return;
+            if (File.Exists(path))
+            {
+                var rules = File.GetAccessControl(path, AccessControlSections.Access);
+                rules.SetAccessRuleProtection(false, false);
+                File.SetAccessControl(path, rules);
+            }
+            else   // Windows passes it on to everything inside
+            {
+                var rules = Directory.GetAccessControl(path, AccessControlSections.Access);
+                rules.SetAccessRuleProtection(false, false);
+                Directory.SetAccessControl(path, rules);
+            }
+        }
+        catch (Exception) { }   // no permissions on FAT and exFAT drives. The converted file itself is fine
+    }
+
+    // The drive letter alone isn't enough: a folder can be a junction to another drive.
+    static bool SameVolume(string a, string b)
+    {
+        if (!string.Equals(Path.GetPathRoot(a), Path.GetPathRoot(b), StringComparison.OrdinalIgnoreCase)) return false;
+        uint x = VolumeSerial(a), y = VolumeSerial(b);
+        return x == y || x == 0 || y == 0;   // 0: Windows won't say
+    }
+
+    static uint VolumeSerial(string dir)
+    {
+        var info = new uint[13];   // BY_HANDLE_FILE_INFORMATION. Number 7 is the serial number of the volume
+        using (var h = Archives.CreateFile(dir, 0, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) return GetFileInformationByHandle(h, info) ? info[7] : 0;
     }
 
     public static void DeleteDir(string dir)
@@ -224,7 +266,20 @@ public class Job
         }
     }
 
-    static void Kill(Process p) { try { p.Kill(); } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { } }
+    // Takes the programs it started along: soffice.exe, for one, leaves all the work to soffice.bin.
+    static void Kill(Process p)
+    {
+        try
+        {
+            if (p.HasExited) return;
+            var kill = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/T /F /PID " + p.Id)
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            using (var k = Process.Start(kill)) k.WaitForExit(5000);
+            if (!p.HasExited) p.Kill();
+        }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
 
     // Standard Windows argument quoting (CommandLineToArgvW rules).
     static string Quote(string a)
@@ -243,6 +298,8 @@ public class Job
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool CreateHardLink(string link, string existing, IntPtr security);
+    [DllImport("kernel32.dll")]
+    static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, [Out] uint[] info);
 }
 
 /// <summary>A converter program, downloaded once from its official release page and checked against a known hash.</summary>
@@ -310,7 +367,11 @@ public class Engine
             // Relative names, because tar can't open paths with characters outside the system code page (a user name, say).
             var args = new List<string> { "-xf", Path.GetFileName(archive), "-C", "x", "--strip-components", Strip.ToString() };
             if (Member != null) args.Add(Member);
-            new Job(archive, "folder") { Dir = tmp, Cancel = job.Cancel }.Run(Tar, args.ToArray());
+            try { new Job(archive, "folder") { Dir = tmp, Cancel = job.Cancel }.Run(Tar, args.ToArray()); }
+            catch (FriendlyException e)   // the download itself was checked: older versions of Windows can't open 7z files
+            {
+                throw new FriendlyException("Windows couldn't unpack the " + Label + ". Check that the drive has free space and that you have an up-to-date Windows 11.", e.Details);
+            }
             if (!File.Exists(Path.Combine(unpacked, Exe))) throw new FriendlyException("The " + Label + " download was incomplete.");
             if (Directory.Exists(dir)) Job.DeleteDir(dir);
             Directory.Move(unpacked, dir);

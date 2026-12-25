@@ -6,7 +6,7 @@ Everything is converted on your own PC. No uploads, no account, no ads, nothing 
 
 ## Install
 
-For 64-bit Windows 11 and 10 (made and tested on Windows 11).
+For 64-bit Windows 11, kept up to date. Windows 10 isn't supported: its unpacking tool probably can't open the image converter's download, nor 7z and xz archives.
 
 1. Download `FileEasy.exe` from [Releases](../../releases/latest).
 2. Open it and click **Install**. It doesn't need admin rights.
@@ -40,7 +40,7 @@ Your original is never changed, and nothing is overwritten: if the name is taken
 | **Data**: json / xml | csv xml yaml / json |
 | **Archives**: zip 7z rar tar gz tgz bz2 tbz2 xz txz zst cab iso jar | extract to folder, zip 7z tar tar.gz tar.xz |
 
-\* Needs Microsoft Office. Without Office, FileEasy falls back to LibreOffice if you have it, and to Pandoc for docx, docm, odt and rtf. Those fallbacks are untested. The menu only offers what your PC can do, so if you install Office later, open FileEasy, uninstall and install again.
+\* Needs Microsoft Office. Without Office, FileEasy falls back to LibreOffice if you have it (tested with 26.8 for Word and Excel files, not for PowerPoint), and to Pandoc for docx, docm, odt and rtf (that one is untested). The menu only offers what your PC can do, so if you install Office later, open FileEasy, uninstall and install again.
 
 Not tested, because no samples were at hand: rar, ape, and RAW files from Nikon (nef), Olympus (orf), Panasonic (rw2) and Fujifilm (raf).
 
@@ -77,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 That uses the C# compiler included in Windows. There is nothing to install.
 
-Tests: `tests\run-all.ps1` runs every conversion and checks the contents of the result. It needs Microsoft Office, Git for Windows, and the tools from `--prefetch`. `tests\test-app.ps1` covers the queue, installing and other drives, and `tests\test-menu.ps1` checks the installed copy through the real Explorer menu.
+Tests: `tests\run-all.ps1` runs every conversion and checks the contents of the result. It needs Microsoft Office, Git for Windows, and the tools from `--prefetch`. `tests\test-docs.ps1 -Part Libre` and `-Part Libre2` cover LibreOffice, `tests\test-app.ps1` covers the queue, installing and other drives, and `tests\test-menu.ps1` checks the installed copy through the real Explorer menu.
 
 ## Licence
 

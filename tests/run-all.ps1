@@ -5,8 +5,8 @@ $parts = @(
     'test-media.ps1 -Part video -Only mp4,mkv,mov,avi,webm,wmv', 'test-media.ps1 -Part video -Only flv,m4v,mpg,mpeg,3gp,3g2',
     'test-media.ps1 -Part video -Only mts,m2ts,vob,ogv,mxf,gif', 'test-media.ps1 -Part audio', 'test-media.ps1 -Part edge',
     'test-images.ps1 -Part 1', 'test-images.ps1 -Part 2', 'test-images.ps1 -Part 3', 'test-images.ps1 -Part 4',
-    'test-archives.ps1 -Part archives', 'test-archives.ps1 -Part data'
-    'Docx Doc Docm Rtf Odt Pdf Sheets Sheets2 Sheets3 Sheets4 Csv Csv2 Slides Markup Markup2 Text Safety Slides2' -split ' ' | ForEach-Object { "test-docs.ps1 -Part $_" }
+    'test-archives.ps1 -Part archives', 'test-archives.ps1 -Part data', 'test-archives.ps1 -Part tables', 'test-archives.ps1 -Part tables2'
+    'Docx Doc Docm Rtf Odt Pdf Sheets Sheets2 Sheets3 Sheets4 Csv Csv2 Slides Markup Markup2 Text Text2 Safety Slides2' -split ' ' | ForEach-Object { "test-docs.ps1 -Part $_" }
 ) | Where-Object { $_ -match $Match }
 # Keeps the PC from going to sleep halfway. Ends with this process.
 Add-Type -Namespace Win -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'

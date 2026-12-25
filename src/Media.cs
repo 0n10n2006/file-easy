@@ -29,7 +29,8 @@ public static class Media
         {"webm", new Target { CopyVideo = "^(vp8|vp9|av1)", CopyAudio = "^(opus|vorbis)", Audio = "libopus" + Lossy,
             Video = "libvpx-vp9 -crf 31 -b:v 0 -deadline realtime -cpu-used 5 -row-mt 1 -tile-columns 2 -pix_fmt yuv420p" }},
         // fpsmax: these containers need a constant rate, and phone or screen recordings can claim 1000 fps.
-        {"avi", new Target { CopyVideo = "", Video = "mpeg4 -vtag xvid -q:v 3 -pix_fmt yuv420p -fpsmax 60", Audio = "libmp3lame -q:a 2" }},
+        // aresample: AVI has no timestamps, so sound that starts late or has gaps needs real silence there.
+        {"avi", new Target { CopyVideo = "", Video = "mpeg4 -vtag xvid -q:v 3 -pix_fmt yuv420p -fpsmax 60", Audio = "libmp3lame -q:a 2 -filter:a:{n} aresample=async=1:first_pts=0" }},
         {"wmv", new Target { CopyVideo = "", Video = "wmv2 -q:v 3 -pix_fmt yuv420p -fpsmax 60", Audio = "wmav2 -b:a 192k -ac 2 -ar 44100" }},
         {"mp3", new Target { CopyAudio = "^mp3", Audio = "libmp3lame -q:a 2", Extra = "-id3v2_version 3", Art = true }},
         {"m4a", new Target { CopyAudio = "^(aac|alac)", Audio = "aac" + Lossy, Extra = "-movflags +faststart", Art = true }},

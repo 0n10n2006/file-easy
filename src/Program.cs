@@ -44,7 +44,7 @@ public static class Program
         }
         catch (Exception e)
         {
-            if (cmd == "--menu" || cmd == "--uninstall-ui") MessageBox.Show(e.Message, "FileEasy", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (cmd == "" || cmd == "--menu" || cmd == "--uninstall-ui") MessageBox.Show(e.Message, "FileEasy", MessageBoxButtons.OK, MessageBoxIcon.Error);
             else Print("ERROR " + Describe(e));
             return 1;
         }
