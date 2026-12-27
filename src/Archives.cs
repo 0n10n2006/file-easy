@@ -50,7 +50,7 @@ public static class Archives
     }
 
     // Files from a downloaded archive keep Windows' "came from the internet" mark, so SmartScreen still checks them.
-    static void KeepDownloadMark(Job job, string[] files)
+    internal static void KeepDownloadMark(Job job, string[] files)
     {
         const string Stream = ":Zone.Identifier";   // .NET's own file methods refuse stream names
         byte[] mark;

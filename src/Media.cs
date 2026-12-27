@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 
@@ -51,6 +52,9 @@ public static class Media
             From = "mp3 wav flac m4a aac ogg oga opus wma aiff aif ac3 amr mka m4b caf ape wv".Split(' '),
             To = "mp3 m4a wav flac ogg opus aac wma aiff".Split(' '), Run = Convert },
         new Route { From = new[] { "gif" }, To = new[] { "mp4", "webm", "mov" }, Run = Convert },
+        new Route {
+            From = "mp4 mkv mov webm m4v avi wmv flv mpg mpeg 3gp 3g2 mts m2ts vob ogv mxf mp3 m4a aac ogg oga opus wma".Split(' '),
+            To = new[] { Compressor.Target }, Run = Compress },
     };
 
     class Stream { public string Index, Kind, Info; public bool Art; }
@@ -79,6 +83,27 @@ public static class Media
         return hms.Split(':').Aggregate(0.0, (sum, part) => sum * 60 + double.Parse(part, CultureInfo.InvariantCulture));
     }
 
+    // A smaller copy in the same format. Old video formats become MP4, because they can't be made much smaller themselves.
+    static void Compress(Job job)
+    {
+        if (job.From == "oga") job.Out = "out.ogg";
+        else if (!Targets.ContainsKey(job.From) || job.From == "avi" || job.From == "wmv") job.Out = "out.mp4";
+        Convert(job);
+        if (job.From != "oga" && job.From != "m4v") return;   // the same thing under another name
+        File.Move(job.OutPath, Path.Combine(job.Dir, "out." + job.From));
+        job.Out = "out." + job.From;
+    }
+
+    static string Container(Job job) { return job.To == Compressor.Target ? Path.GetExtension(job.Out).TrimStart('.') : job.To; }
+
+    static string SmallVideo(string to, string info)
+    {
+        if (to == "webm") return "libvpx-vp9 -crf 36 -b:v 0 -deadline realtime -cpu-used 5 -row-mt 1 -tile-columns 2 -pix_fmt yuv420p";
+        var deep = info.Contains("p10le");   // phone HDR. H.264 would lose its colours
+        if (!deep && !info.StartsWith("hevc")) return "libx264 -preset medium -crf 26 -pix_fmt yuv420p";
+        return "libx265 -preset fast -crf 28 -x265-params log-level=error -pix_fmt " + (deep ? "yuv420p10le" : "yuv420p") + (to == "mkv" ? "" : " -tag:v hvc1");
+    }
+
     static void Convert(Job job)
     {
         var ffmpeg = Engine.FFmpeg.Ensure(job);
@@ -86,13 +111,16 @@ public static class Media
         var video = src.Streams.FirstOrDefault(s => s.Kind == "Video" && !s.Art);
         var hasAudio = src.Streams.Any(s => s.Kind == "Audio");
         if (video == null && !hasAudio) throw new FriendlyException("This file couldn't be read. It may be damaged, or not really " + job.From.ToUpperInvariant() + ".");
-        if (job.To == "gif" || Targets[job.To].CopyVideo != null)
+        if (job.To == "gif" || Targets[Container(job)].CopyVideo != null)
         {
             if (video == null) throw new FriendlyException("This file has sound but no picture.");
         }
         else if (!hasAudio) throw new FriendlyException("This video has no sound.");
 
         if (job.To == "gif") { Gif(job, ffmpeg, src, video); return; }
+        // Squeezing sound that is already near the target only makes it worse.
+        if (job.To == Compressor.Target && Targets[Container(job)].CopyVideo == null && src.Seconds > 0
+            && new FileInfo(job.InPath).Length * 8 / src.Seconds < 160000) throw Compressor.AlreadySmall();
 
         // Best result first, then without extras (subtitles, cover, further audio tracks), then re-encoding everything.
         var attempts = new[] { Args(job, src, video, true, true), Args(job, src, video, true, false), Args(job, src, video, false, false) };
@@ -120,16 +148,18 @@ public static class Media
 
     static List<string> Args(Job job, Source src, Stream video, bool copy, bool extras)
     {
-        var to = Targets[job.To];
+        var small = job.To == Compressor.Target;
+        var container = Container(job);
+        var to = Targets[container];
         var args = new List<string>();
         Action<string> add = s => args.AddRange(s.Split(' '));
 
         if (to.CopyVideo != null)
         {
             // AVI has no real timestamps to copy, and few players honour rotation in MKV.
-            var fits = copy && to.CopyVideo != "" && Regex.IsMatch(video.Info, to.CopyVideo) && job.From != "avi" && !(src.Rotated && job.To == "mkv");
-            add("-map " + video.Index + " -c:v " + (fits ? "copy" : to.Video));
-            if (!fits) { args.Add("-vf"); args.Add(Clean(job, video) + ",scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1"); }
+            var fits = copy && !small && to.CopyVideo != "" && Regex.IsMatch(video.Info, to.CopyVideo) && job.From != "avi" && !(src.Rotated && job.To == "mkv");
+            add("-map " + video.Index + " -c:v " + (fits ? "copy" : small ? SmallVideo(container, video.Info) : to.Video));
+            if (!fits) { args.Add("-vf"); args.Add(Clean(job, video, small && container != "webm") + ",scale=trunc(iw*sar/2)*2:trunc(ih/2)*2,setsar=1"); }
             else if (video.Info.StartsWith("hevc") && job.To != "mkv") add("-tag:v hvc1");   // Apple players need this tag
         }
 
@@ -138,9 +168,17 @@ public static class Media
         {
             var info = audio[i].Info;
             var hiRes = Regex.IsMatch(info, @"^(?!amr).*, (s32p?|flt|dbl)\b");
-            var encode = to.Audio.Replace("{rate}", Regex.IsMatch(info, @", (mono|stereo|[12] channels)\b") ? "192k" : "384k")
+            var plain = Regex.IsMatch(info, @", (mono|stereo|[12] channels)\b");
+            var encode = to.Audio.Replace("{rate}", small ? plain ? "128k" : "320k" : plain ? "192k" : "384k")
                 .Replace("{n}", i.ToString()).Replace("{pcm}", hiRes ? "24" : "16").Replace("{flac}", hiRes ? "s32" : "s16");
-            add("-map " + audio[i].Index + " -c:a:" + i + " " + (copy && to.CopyAudio != "" && Regex.IsMatch(info, to.CopyAudio) ? "copy" : encode));
+            var keep = copy && to.CopyAudio != "" && Regex.IsMatch(info, to.CopyAudio);
+            if (small)
+            {
+                encode = encode.Replace("libmp3lame -q:a 2", "libmp3lame -b:a 128k").Replace("libvorbis -q:a 6", "libvorbis -q:a 4").Replace("wmav2 -b:a 192k", "wmav2 -b:a 128k");
+                var rate = Regex.Match(info, @", (\d+) kb/s");
+                keep &= to.CopyVideo != null && !Regex.IsMatch(info, "^(pcm|flac|truehd|dts)") && !(rate.Success && int.Parse(rate.Groups[1].Value) > (plain ? 160 : 400));
+            }
+            add("-map " + audio[i].Index + " -c:a:" + i + " " + (keep ? "copy" : encode));
         }
 
         if (extras)
@@ -164,10 +202,10 @@ public static class Media
     }
 
     // Removes interlacing, and turns HDR into normal colours.
-    static string Clean(Job job, Stream video)
+    static string Clean(Job job, Stream video, bool keepHdr = false)
     {
         var f = job.From == "gif" ? "null" : "bwdif=mode=send_frame:deint=interlaced";
-        if (Regex.IsMatch(video.Info, "bt2020nc/bt2020/(arib-std-b67|smpte2084)"))
+        if (!keepHdr && Regex.IsMatch(video.Info, "bt2020nc/bt2020/(arib-std-b67|smpte2084)"))
             f += ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv";
         return f;
     }

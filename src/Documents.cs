@@ -383,7 +383,7 @@ public static class Documents
         }
     }
 
-    const string Locked = "This file is password-protected. Remove the password first, then convert it.";
+    const string Locked = "This file is password-protected. Remove the password first, then try again.";
 
     static void WaitOrKill(int pid)
     {
@@ -400,7 +400,7 @@ public static class Documents
     }
 
     /// <summary>Stops early on files that Office would misread or ask questions about.</summary>
-    static void CheckFile(Job job)
+    internal static void CheckFile(Job job)
     {
         var zip = new[] { "docx", "docm", "odt", "xlsx", "xlsm", "xlsb", "ods", "pptx", "pptm", "ppsx", "odp", "epub" }.Contains(job.From);
         if (!zip && job.From != "pdf") return;

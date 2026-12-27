@@ -38,7 +38,7 @@ public static class Program
                     Application.Run(new MainWindow());
                     return 0;
                 default:
-                    Print("FileEasy --convert <format> <file> | --list | --prefetch | --install | --uninstall");
+                    Print("FileEasy --convert <format> <file> | --convert compress <file> | --list | --prefetch | --install | --uninstall");
                     return 2;
             }
         }
@@ -74,7 +74,7 @@ public static class Setup
     const string Assoc = @"Software\Classes\SystemFileAssociations";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FileEasy";
     const string ClassicKey = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
-    const string Verb = "FileEasy";
+    const string Verb = "FileEasy", CompressVerb = "FileEasyCompress";   // Explorer sorts by these
 
     static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
     public static string Dir { get { return Path.Combine(Local, "Programs", "FileEasy"); } }
@@ -95,6 +95,14 @@ public static class Setup
         RemoveMenu();
         foreach (var ext in Formats.Sources())
         {
+            if (Formats.Find(ext, Compressor.Target) != null)
+                using (var k = Registry.CurrentUser.CreateSubKey(Assoc + @"\." + ext + @"\shell\" + CompressVerb))
+                {
+                    k.SetValue("MUIVerb", "Compress");
+                    k.SetValue("Icon", "\"" + Exe + "\"");
+                    k.SetValue("MultiSelectModel", "Player");
+                    using (var c = k.CreateSubKey("command")) c.SetValue("", "\"" + Exe + "\" --menu " + Compressor.Target + " \"%1\"");
+                }
             var targets = Formats.Targets(ext);
             if (targets.Length == 0) continue;
             using (var k = Registry.CurrentUser.CreateSubKey(Assoc + @"\." + ext + @"\shell\" + Verb))
@@ -134,8 +142,9 @@ public static class Setup
             if (root == null) return;
             foreach (var ext in root.GetSubKeyNames())
             {
-                using (var k = root.OpenSubKey(ext + @"\shell\" + Verb)) if (k == null) continue;
-                root.DeleteSubKeyTree(ext + @"\shell\" + Verb);
+                var ours = new[] { Verb, CompressVerb }.Select(v => ext + @"\shell\" + v).Where(p => { using (var k = root.OpenSubKey(p)) return k != null; }).ToList();
+                if (ours.Count == 0) continue;
+                ours.ForEach(root.DeleteSubKeyTree);
                 // Tidy up parents only if we leave them empty.
                 foreach (var p in new[] { ext + @"\shell", ext })
                     using (var k = root.OpenSubKey(p))

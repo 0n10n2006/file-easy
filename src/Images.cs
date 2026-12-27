@@ -28,7 +28,7 @@ public static class Images
     static void Convert(Job job)
     {
         var magick = Engine.Magick.Ensure(job);
-        var format = Detect(job);
+        var format = Detect(job.InPath, job.From);
         var input = format + ":" + job.In;
         // -ping skips decoding the pixels, but these two readers then miss the colour profile as well.
         var ping = format == "webp" || format == "jxl" ? "+ping" : "-ping";
@@ -93,12 +93,12 @@ public static class Images
 
     // File names lie (a .jpg from the web is often WEBP), so look at the content. ImageMagick's own detection is
     // not used because it would also accept script-like formats that can read other files.
-    static string Detect(Job job)
+    internal static string Detect(string path, string from)
     {
         var b = new byte[16];
-        using (var f = File.OpenRead(job.InPath)) f.Read(b, 0, b.Length);
+        using (var f = File.OpenRead(path)) f.Read(b, 0, b.Length);
         var s = Encoding.GetEncoding(28591).GetString(b);
-        var raw = Raw.Contains(job.From);
+        var raw = Raw.Contains(from);
         Func<string, bool> at0 = p => s.StartsWith(p, StringComparison.Ordinal);
 
         if (at0("\x89PNG")) return "png";
@@ -114,13 +114,13 @@ public static class Images
         if (at0("qoif")) return "qoi";
         if (at0("BM")) return "bmp";
         if (raw) return "dng";   // one reader handles every camera brand
-        switch (job.From)
+        switch (from)
         {
             case "jpeg": case "jfif": return "jpg";
             case "tiff": return "tif";
             case "heif": return "heic";
             case "svg": return "rsvg";   // plain "svg" would hand over to Inkscape if it is installed, which opens linked files
-            default: return job.From;
+            default: return from;
         }
     }
 

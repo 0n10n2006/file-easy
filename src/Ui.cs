@@ -108,7 +108,7 @@ public class ProgressWindow : Form
     readonly ProgressBar bar = new ProgressBar { Maximum = 1000 };
     readonly TextBox errors = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Visible = false, BackColor = Color.White, BorderStyle = BorderStyle.None };
     readonly Button button = new Button { Text = "Cancel", FlatStyle = FlatStyle.System }, copy = new Button { Text = "Copy details", FlatStyle = FlatStyle.System, Visible = false };
-    bool closing, finished, mayShow;
+    bool closing, finished, mayShow, compressOnly = true;
     int total, done;
 
     public event Action WorkDone;
@@ -174,7 +174,9 @@ public class ProgressWindow : Form
             {
                 var job = new Job(next[1], next[0]) { Cancel = cancel.Token };
                 if (Formats.Canon(job.From) == Formats.Canon(job.To)) { done++; continue; }   // mixed selection, already the right type
-                var plain = "Converting to " + Formats.Label(job.To);
+                var compress = job.To == Compressor.Target;
+                compressOnly &= compress;
+                var plain = compress ? "Compressing" : "Converting to " + Formats.Label(job.To);
                 job.OnProgress = p => Post(() => ShowProgress(p));
                 job.OnStatus = s => Post(() => status.Text = s ?? plain);
                 Post(() => { title.Text = file; status.Text = plain; Text = total > 1 ? "FileEasy: file " + (done + 1) + " of " + total : "FileEasy"; });
@@ -213,7 +215,7 @@ public class ProgressWindow : Form
         finished = true;
         WorkDone();
         if (failures.Count == 0 || cancel.IsCancellationRequested) { Close(); return; }
-        title.Text = total == 1 ? "This file wasn't converted" : failures.Count + " of " + total + " files weren't converted";
+        title.Text = (total == 1 ? "This file " : failures.Count + " of " + total + " files ") + (compressOnly ? "couldn't be made smaller" : total == 1 ? "wasn't converted" : "weren't converted");
         Text = "FileEasy";
         errors.Text = string.Join("\r\n\r\n", failures);
         errors.Select(0, 0);
@@ -276,9 +278,9 @@ public class MainWindow : Form
     void Render()
     {
         var on = Setup.Installed;
-        title.Text = on ? "FileEasy is ready" : "Convert files from the right-click menu";
-        text.Text = on ? "Right-click a file, choose Show more options, then Convert to. The new file appears next to the original."
-                       : "Everything is converted on this PC. Nothing is uploaded.";
+        title.Text = on ? "FileEasy is ready" : "Convert and compress from the right-click menu";
+        text.Text = on ? "Right-click a file, choose Show more options, then Convert to or Compress. The new file appears next to the original."
+                       : "Everything happens on this PC. Nothing is uploaded.";
         classic.Visible = on && Environment.OSVersion.Version.Build >= 22000;
         classic.Checked = Setup.ClassicMenu;
         main.Text = on ? "Uninstall" : "Install";

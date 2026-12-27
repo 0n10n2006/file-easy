@@ -10,7 +10,7 @@ try {
         /win32manifest:app.manifest /win32icon:app.ico `
         /r:Microsoft.CSharp.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
         /r:System.Web.Extensions.dll /r:System.Xml.dll /r:System.Xml.Linq.dll `
-        /r:System.Runtime.dll /r:System.Runtime.WindowsRuntime.dll "/r:$winmd\Windows.Foundation.winmd" `
+        /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Runtime.dll /r:System.Runtime.WindowsRuntime.dll "/r:$winmd\Windows.Foundation.winmd" `
         "/r:$winmd\Windows.Data.winmd" "/r:$winmd\Windows.Storage.winmd" *.cs
     if ($LASTEXITCODE) { throw "Build failed" }
 } finally { Pop-Location }

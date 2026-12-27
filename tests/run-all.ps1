@@ -6,6 +6,7 @@ $parts = @(
     'test-media.ps1 -Part video -Only mts,m2ts,vob,ogv,mxf,gif', 'test-media.ps1 -Part audio', 'test-media.ps1 -Part edge',
     'test-images.ps1 -Part 1', 'test-images.ps1 -Part 2', 'test-images.ps1 -Part 3', 'test-images.ps1 -Part 4',
     'test-archives.ps1 -Part archives', 'test-archives.ps1 -Part data', 'test-archives.ps1 -Part tables', 'test-archives.ps1 -Part tables2'
+    'pictures pictures2 pdf word slides video video2 audio' -split ' ' | ForEach-Object { "test-compress.ps1 -Part $_" }
     'Docx Doc Docm Rtf Odt Pdf Sheets Sheets2 Sheets3 Sheets4 Csv Csv2 Slides Markup Markup2 Text Text2 Safety Slides2' -split ' ' | ForEach-Object { "test-docs.ps1 -Part $_" }
 ) | Where-Object { $_ -match $Match }
 # Keeps the PC from going to sleep halfway. Ends with this process.

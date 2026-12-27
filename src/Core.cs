@@ -16,7 +16,7 @@ using System.Threading;
 [assembly: TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 [assembly: AssemblyTitle("FileEasy")]
 [assembly: AssemblyProduct("FileEasy")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 /// <summary>An error whose message is written for the person using the app.</summary>
 public class FriendlyException : Exception
@@ -37,7 +37,7 @@ public class Route
 public static class Formats
 {
     public static readonly Route[] All =
-        Media.Routes.Concat(Documents.Routes).Concat(Images.Routes).Concat(Archives.Routes).ToArray();
+        Media.Routes.Concat(Documents.Routes).Concat(Images.Routes).Concat(Archives.Routes).Concat(Compressor.Routes).ToArray();
 
     static readonly Dictionary<string, string> Aliases = new Dictionary<string, string> {
         {"jpeg","jpg"}, {"jfif","jpg"}, {"tiff","tif"}, {"htm","html"}, {"yml","yaml"}, {"mpeg","mpg"},
@@ -71,7 +71,7 @@ public static class Formats
 
     public static string[] Targets(string ext)
     {
-        return For(ext).SelectMany(r => r.To).Distinct().Where(t => Canon(t) != Canon(ext)).ToArray();
+        return For(ext).SelectMany(r => r.To).Distinct().Where(t => Canon(t) != Canon(ext) && t != Compressor.Target).ToArray();
     }
 
     public static Route Find(string ext, string to)
@@ -112,7 +112,8 @@ public class Job
     {
         if (!File.Exists(Source)) throw new FriendlyException("The file no longer exists.");
         var route = Formats.Find(From, To);
-        if (route == null) throw new FriendlyException("Can't convert " + From.ToUpperInvariant() + " to " + To.ToUpperInvariant() + ".");
+        var compress = To == Compressor.Target;
+        if (route == null) throw new FriendlyException(compress ? "FileEasy can't compress " + From.ToUpperInvariant() + " files." : "Can't convert " + From.ToUpperInvariant() + " to " + To.ToUpperInvariant() + ".");
 
         var folder = Path.GetDirectoryName(Source);
         // Work on the same drive as the result, so finishing is an instant rename.
@@ -125,7 +126,7 @@ public class Job
             catch (UnauthorizedAccessException) { throw new FriendlyException("Windows won't let you save files in this folder. Copy the file somewhere else and try again."); }
 
             In = "in." + From;
-            Out = "out." + To;
+            Out = "out." + (compress ? From : To);
             // A hard link is instant and uses no space. It shares attributes with the original, so read-only files are copied instead.
             var readOnly = (File.GetAttributes(Source) & FileAttributes.ReadOnly) != 0;
             if (readOnly || !CreateHardLink(InPath, Source, IntPtr.Zero))
@@ -153,6 +154,13 @@ public class Job
             }
             if (!File.Exists(OutPath) || new FileInfo(OutPath).Length == 0)
                 throw new FriendlyException("The conversion didn't produce a file.");
+            if (compress)
+            {
+                if (new FileInfo(OutPath).Length > new FileInfo(Source).Length * 0.95) throw Compressor.AlreadySmall();
+                Archives.KeepDownloadMark(this, new[] { OutPath });
+                var ext = Path.GetExtension(Out);
+                return MoveUnique(n => File.Move(OutPath, n), folder, name + " (compressed)", ext == "." + From ? Path.GetExtension(Source) : ext);
+            }
             return MoveUnique(n => File.Move(OutPath, n), folder, name, "." + To);
         }
         catch (UnauthorizedAccessException e) { throw new FriendlyException("Windows wouldn't allow access to a file or folder.", e.Message); }
@@ -179,8 +187,9 @@ public class Job
         try
         {
             // With nothing to inherit, resetting would leave a file that nobody can open.
+            var applies = File.Exists(path) ? InheritanceFlags.ObjectInherit : InheritanceFlags.ContainerInherit;
             if (!Directory.GetAccessControl(folder, AccessControlSections.Access).GetAccessRules(true, true, typeof(SecurityIdentifier))
-                .Cast<FileSystemAccessRule>().Any(r => r.InheritanceFlags != InheritanceFlags.None)) return;
+                .Cast<FileSystemAccessRule>().Any(r => (r.InheritanceFlags & applies) != 0)) return;
             if (File.Exists(path))
             {
                 var rules = File.GetAccessControl(path, AccessControlSections.Access);
@@ -260,7 +269,7 @@ public class Job
             {
                 string details;
                 lock (tail) details = string.Join("\r\n", tail);
-                throw new FriendlyException("The file couldn't be converted. It may be damaged or in an unusual format.", details);
+                throw new FriendlyException("The file couldn't be " + (To == Compressor.Target ? "compressed" : "converted") + ". It may be damaged or in an unusual format.", details);
             }
             return stdout.ToString();
         }
@@ -320,7 +329,11 @@ public class Engine
         Name = "pandoc-3.15", Label = "document converter", SizeMB = 44, Exe = "pandoc.exe", Member = "*/pandoc.exe", Strip = 1,
         Url = "https://github.com/jgm/pandoc/releases/download/3.15/pandoc-3.15-windows-x86_64.zip",
         Sha256 = "e2a4ef90759932b574f4e4afcf624b7f8b9b14cbba8744e86266a9096d351247" };
-    public static readonly Engine[] All = { FFmpeg, Magick, Pandoc };
+    public static readonly Engine MuPdf = new Engine {
+        Name = "mupdf-1.28.0", Label = "PDF compressor", SizeMB = 94, Exe = "mutool.exe", Member = "*/mutool.exe", Strip = 1,
+        Url = "https://mupdf.com/downloads/archive/mupdf-1.28.0-windows.zip",
+        Sha256 = "a0ee869bf38ee66b19cd30c281d04e91215f812f0cb20177cd1f69c74c33eb22" };
+    public static readonly Engine[] All = { FFmpeg, Magick, Pandoc, MuPdf };
 
     /// <summary>Windows' own tar.exe (libarchive): zip, 7z, tar, rar and more.</summary>
     public static readonly string Tar = Path.Combine(Environment.SystemDirectory, "tar.exe");
