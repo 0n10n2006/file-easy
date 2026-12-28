@@ -9,13 +9,17 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Add FileEasy.dmg to this existing release, such as v1.1.0 (leave empty to only test)
+        required: false
 
 permissions:
   contents: read
 
 concurrency:   # a newer push replaces the run of an older one
   group: mac-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -57,7 +61,7 @@ jobs:
           path: dist/screenshots
 
   release:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || inputs.tag != ''
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -68,5 +72,5 @@ jobs:
           name: FileEasy-mac
       - run: gh release upload "$TAG" FileEasy.dmg --clobber --repo "$GITHUB_REPOSITORY"
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
           GH_TOKEN: ${{ github.token }}
