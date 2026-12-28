@@ -1,0 +1,68 @@
+name: Mac app
+
+# Builds and tests the Mac app on Apple silicon and Intel. When a release is published, FileEasy.dmg is added to it, next to FileEasy.exe.
+on:
+  push:
+    paths: ['mac/**', 'src/Core.cs', 'src/app.ico', '.github/workflows/mac.yml']
+  pull_request:
+    paths: ['mac/**', 'src/Core.cs', 'src/app.ico', '.github/workflows/mac.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: mac/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FileEasy-mac
+          path: dist/FileEasy.dmg
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: FileEasy-mac
+          path: dist
+      - name: Take the app out of the disk image
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" dist/FileEasy.dmg
+          cp -R "$RUNNER_TEMP/dmg/FileEasy.app" dist/
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+      - run: python3 mac/test.py --install
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: dist/screenshots
+
+  release:
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FileEasy-mac
+      - run: gh release upload "$TAG" FileEasy.dmg --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
