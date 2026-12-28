@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests dist/FileEasy.app: every advertised conversion of every fixture, then the details. Downloads the converters on first use.
 With --install it also installs the app and uses the right-click entry the way Finder does."""
-import csv, hashlib, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, zipfile
+import csv, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree
 
@@ -190,23 +190,22 @@ def pdf_text(path):
     return read(r.stdout.strip()).decode()
 
 
-def every(file):
-    ext = file.split(".")[-1]
-    before = hashlib.sha256(read(os.path.join(work, file))).digest()
-    def one(to):
-        def run():
-            out = good(file, to)
-            valid(file, to, out)
-            shutil.rmtree(out) if os.path.isdir(out) else os.remove(out)
-        check(f"{file} -> {to}", run)
-    check(f"{file} is offered", lambda: targets[ext])
-    for to in targets.get(ext, []): one(to)
-    def same(): assert hashlib.sha256(read(os.path.join(work, file))).digest() == before
-    check(file + " original untouched", same)
+def one(file, to):
+    folder = tempfile.mkdtemp(prefix=f"{to} ", dir=work)   # pairs run side by side, and many give the same name
+    for f in {file, "a.png", "style.css"}: shutil.copy(os.path.join(work, f), folder)
+    name = os.path.join(os.path.basename(folder), file)
+    out = good(name, to)
+    valid(file, to, out)
+    assert read(os.path.join(folder, file)) == read(os.path.join(work, file)), "the original was changed"
+    assert len(os.listdir(folder)) == len({file, "a.png", "style.css"}) + 1, os.listdir(folder)
+    shutil.rmtree(folder)
 
 
-# Files with the same name but another extension would give the same output names, so the four families run side by side and each is done in order.
-with ThreadPoolExecutor(4) as pool: list(pool.map(lambda fam: [every(f) for f in sorted(fam)], [images, media, documents, archives]))
+with ThreadPoolExecutor(os.cpu_count()) as pool:
+    for f in sorted(images + media + documents + archives):
+        ext = f.split(".")[-1]
+        if ext not in targets: failures.append(f + " :: no targets")
+        for to in targets.get(ext, []): pool.submit(check, f"{f} -> {to}", lambda f=f, to=to: one(f, to))
 
 # ---------------------------------------------------------------- Details
 

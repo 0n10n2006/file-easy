@@ -8,9 +8,12 @@ version=$(sed -n 's/^\[assembly: AssemblyVersion("\([0-9.]*\)\.0")\]$/\1/p' ../s
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 rm -rf "$app" "$out/FileEasy.dmg"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+jobs=()
 for arch in arm64 x86_64; do
-    swiftc -O -swift-version 5 -parse-as-library -target $arch-apple-macos14.0 -import-objc-header archive.h -larchive -o "$tmp/$arch" *.swift
+    swiftc -O -swift-version 5 -parse-as-library -module-name FileEasy -target $arch-apple-macos14.0 -import-objc-header archive.h -larchive -o "$tmp/$arch" *.swift &
+    jobs+=($!)
 done
+for j in "${jobs[@]}"; do wait "$j"; done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/FileEasy"
 strip -x "$app/Contents/MacOS/FileEasy"
 sed "s/>VERSION</>$version</" Info.plist > "$app/Contents/Info.plist"

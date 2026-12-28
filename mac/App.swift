@@ -174,7 +174,7 @@ private func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .
     return l
 }
 
-private func panel(_ views: [NSView], width: CGFloat, style: NSWindow.StyleMask) -> NSWindow {
+private func makeWindow(_ views: [NSView], width: CGFloat, style: NSWindow.StyleMask) -> NSWindow {
     let stack = NSStackView(views: views)
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -227,7 +227,7 @@ final class ProgressWindow: NSObject, NSWindowDelegate {
         copy.isHidden = true
         button.keyEquivalent = "\u{1b}"
         for (b, action) in [(button, #selector(pressed)), (copy, #selector(copyDetails))] { b.target = self; b.action = action }
-        window = panel([title, status, bar, scroll, buttons([copy, button])], width: 440, style: [.titled, .closable, .miniaturizable])
+        window = makeWindow([title, status, bar, scroll, buttons([copy, button])], width: 440, style: [.titled, .closable, .miniaturizable])
         window.delegate = self
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if !self.finished { self.reveal() } }
     }
@@ -335,7 +335,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         let row = on ? [button("Uninstall", #selector(uninstall)), button("Menu Settings", #selector(settings)), button("Choose Files…", #selector(open))]
                      : [button("Choose Files…", #selector(open)), button("Install", #selector(install))]
         row.last!.keyEquivalent = "\r"
-        window = panel([title, text, buttons(row)], width: 460, style: [.titled, .closable, .miniaturizable])
+        window = makeWindow([title, text, buttons(row)], width: 460, style: [.titled, .closable, .miniaturizable])
         window.delegate = self
     }
 
