@@ -195,11 +195,12 @@ enum Archives {
             let path = dir.appendingPathComponent(item.name)
             let e = archive_entry_new()
             defer { archive_entry_free(e) }
-            archive_entry_set_pathname_utf8(e, item.name.precomposedStringWithCanonicalMapping)   // Macs split "ü" into two characters, which looks wrong on Windows
+            // Macs split "ü" into two characters, which looks wrong on Windows. The _utf8 version of this function would split it again.
+            archive_entry_set_pathname(e, item.name.precomposedStringWithCanonicalMapping)
             archive_entry_set_filetype(e, UInt32(item.kind))
             archive_entry_set_perm(e, item.mode | 0o444)
             archive_entry_set_mtime(e, item.time, 0)
-            if item.kind == S_IFLNK { archive_entry_set_symlink_utf8(e, try FileManager.default.destinationOfSymbolicLink(atPath: path.path)) }
+            if item.kind == S_IFLNK { archive_entry_set_symlink(e, try FileManager.default.destinationOfSymbolicLink(atPath: path.path)) }
             archive_entry_set_size(e, item.kind == S_IFREG ? item.size : 0)
             if archive_write_header(a, e) < warn { throw full(a) }
             guard item.kind == S_IFREG else { continue }

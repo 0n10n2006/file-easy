@@ -355,56 +355,71 @@ ff("-f", "lavfi", "-i", noisy, "-frames:v", "1", "-q:v", "1", "big.jpg")
 ff("-f", "lavfi", "-i", "testsrc2=s=1200x900,gblur=sigma=2", "-frames:v", "1", "-compression_level", "1", "big.png")
 
 
-def small_pictures():
-    ff("-i", "big.jpg", "-c:v", "libwebp", "-quality", "98", "big.webp")
-    ff("-i", "big.jpg", "-c:v", "tiff", "-compression_algo", "raw", "-pix_fmt", "rgb24", "big.tif")
-    ff("-f", "lavfi", "-i", "testsrc2=s=400x300:r=10:d=2", "-vf", "noise=alls=20:allf=t", "big.gif")
-    sh("sips", "-s", "dpiWidth", "144", "-s", "dpiHeight", "144", "big.png")
-    for f in ("big.jpg", "big.png", "big.webp", "big.tif", "big.gif"):
-        out = smaller(f)
-        assert size(out) == size(os.path.join(work, f)), f
-        if f != "big.gif": likeness(os.path.join(work, f), out, 28)
-        if f == "big.png": assert b"144" in subprocess.run(["sips", "-g", "dpiWidth", out], capture_output=True).stdout
-    ff("-f", "lavfi", "-i", "gradients=s=600x400:c0=red@0.2:c1=blue@0.9,format=rgba", "-frames:v", "1", "-compression_level", "0", "-pred", "none", "soft.png")
-    raw = lambda p: sh(ffmpeg, "-v", "error", "-i", p, "-f", "rawvideo", "-pix_fmt", "rgba", "-")
-    assert raw(smaller("soft.png")) == raw("soft.png")
+ff("-i", "big.jpg", "-c:v", "libwebp", "-quality", "98", "big.webp")
+ff("-i", "big.png", "-c:v", "tiff", "-compression_algo", "raw", "-pix_fmt", "rgb24", "big.tif")
+ff("-f", "lavfi", "-i", "testsrc2=s=400x300:r=10:d=2", "-vf", "gblur=sigma=1,noise=alls=4:allf=t", "big.gif")
+sh("sips", "-s", "dpiWidth", "144", "-s", "dpiHeight", "144", "big.png")
+ff("-f", "lavfi", "-i", "testsrc2=s=640x480:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=3", "-vf", "noise=alls=8:allf=t", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", "big.mp4")
+ff("-i", "big.mp4", "-c", "copy", "big.mkv")
+ff("-i", "big.mp4", "-c", "copy", "-f", "mp4", "big.m4v")
+ff("-i", "big.mp4", "-c:v", "mpeg4", "-q:v", "1", "old.avi")
+ff("-f", "lavfi", "-i", "anoisesrc=d=5:a=0.3", "-ac", "2", "-b:a", "320k", "big.mp3")
+write("report.md", "# Report\n\nSome text and a [link](https://example.com).\n\n![](big.jpg)\n\n![](big.png)\n")
+sh(pandoc, "report.md", "-o", "report.docx")
+
+
+def small_picture(f):
+    out = smaller(f)
+    assert size(out) == size(os.path.join(work, f)), "another size"
+    if f != "big.gif": likeness(os.path.join(work, f), out, 28)
+    if f == "big.png": assert b"144" in subprocess.run(["sips", "-g", "dpiWidth", out], capture_output=True).stdout, "the resolution is lost"
 
 
 def likeness(a, b, least):
     text = subprocess.run([ffmpeg, "-i", a, "-i", b, "-filter_complex", "[0:v]format=gbrp[a];[1:v]format=gbrp[b];[a][b]psnr", "-f", "null", "-"], capture_output=True, text=True).stderr
     m = re.search(r"average:([\d.]+|inf)", text)
-    assert m and float(m[1]) >= least, (os.path.basename(a), m and m[1])
-check("compress pictures", small_pictures)
+    assert m and float(m[1]) >= least, m and m[1]
 
 
-def small_media():
-    ff("-f", "lavfi", "-i", "testsrc2=s=640x480:r=25:d=3", "-f", "lavfi", "-i", "sine=440:d=3", "-vf", "noise=alls=8:allf=t", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", "big.mp4")
-    ff("-i", "big.mp4", "-c", "copy", "big.mkv"); ff("-i", "big.mp4", "-c", "copy", "-f", "mp4", "big.m4v")
-    ff("-i", "big.mp4", "-c:v", "mpeg4", "-q:v", "1", "big.avi")
-    ff("-f", "lavfi", "-i", "anoisesrc=d=5:a=0.3", "-ac", "2", "-b:a", "320k", "big.mp3")
-    for f in ("big.mp4", "big.mkv", "big.m4v"):
-        assert abs(info(smaller(f))[1] - 3) < .2
-    assert good("big.avi", "compress").endswith("/big (compressed).mp4")
-    assert abs(info(smaller("big.mp3"))[1] - 5) < .2
-    refused("s.opus", "compress", "already well compressed")
-check("compress video and audio", small_media)
+def soft_png():   # soft transparency can't be done with 256 colours, so nothing may change
+    ff("-f", "lavfi", "-i", "gradients=s=600x400:c0=red@0.2:c1=blue@0.9,format=rgba", "-frames:v", "1", "-compression_level", "0", "-pred", "none", "soft.png")
+    raw = lambda p: sh(ffmpeg, "-v", "error", "-i", p, "-f", "rawvideo", "-pix_fmt", "rgba", "-")
+    assert raw(smaller("soft.png")) == raw("soft.png")
 
 
-def small_documents():
-    write("report.md", "# Report\n\nSome text and a [link](https://example.com).\n\n![](big.jpg)\n\n![](big.png)\n")
-    sh(pandoc, "report.md", "-o", "report.docx")
+def lasts(out, seconds): assert abs(info(out)[1] - seconds) < .2, info(out)
+
+
+def small_docx():
     out = smaller("report.docx")
     a, b = zipfile.ZipFile(os.path.join(work, "report.docx")), zipfile.ZipFile(out)
     assert b.testzip() is None and a.namelist() == b.namelist(), (a.namelist(), b.namelist())
     assert all(a.read(n) == b.read(n) for n in a.namelist() if "/media/" not in n)
+
+
+def small_pdf():
     os.rename(good("report.docx", "pdf"), os.path.join(work, "report.pdf"))
     out = smaller("report.pdf")
     assert "Some text" in pdf_text(out)
-    refused("d.docx", "compress", "already well compressed")
     write("signed.pdf", read(os.path.join(work, "report.pdf")) + b"\n% /ByteRange\n")
     refused("signed.pdf", "compress", "digitally signed")
+
+
+def not_smaller():
+    refused("s.opus", "compress", "already well compressed")
+    refused("d.docx", "compress", "already well compressed")
     refused("a.bmp", "compress", "can't compress")
-check("compress documents", small_documents)
+
+
+for f in ("big.jpg", "big.png", "big.webp", "big.tif", "big.gif"): check("compress " + f, lambda: small_picture(f))
+check("compress soft.png", soft_png)
+for f in ("big.mp4", "big.mkv", "big.m4v"): check("compress " + f, lambda: lasts(smaller(f), 3))
+check("compress old.avi", lambda: lasts(re.fullmatch(r".*/old \(compressed\)\.mp4", good("old.avi", "compress"))[0], 3))
+check("compress big.mp3", lambda: lasts(smaller("big.mp3"), 5))
+check("compress report.docx", small_docx)
+check("compress report.pdf", small_pdf)
+check("refuse to compress", not_smaller)
+if os.path.exists(os.path.join(here, "measure/measure.swift")): print(subprocess.run(["swift", os.path.join(here, "measure/measure.swift"), os.path.join(work, "report.pdf")], capture_output=True, text=True), flush=True)
 
 # ---------------------------------------------------------------- The app
 
