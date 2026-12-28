@@ -130,7 +130,7 @@ enum Archives {
     private static func clean(_ name: String) throws -> String {
         let parts = name.split(separator: "/").map(String.init).filter { $0 != "." }
         if parts.contains("..") { throw Friendly("This archive tries to put files outside its own folder, so it was not opened. It may be malicious.") }
-        return parts.joined(separator: "/")
+        return parts.joined(separator: "/").precomposedStringWithCanonicalMapping
     }
 
     // Where a file goes. Names that differ only in upper/lower case are different files elsewhere, so keep both.
@@ -195,7 +195,7 @@ enum Archives {
             let path = dir.appendingPathComponent(item.name)
             let e = archive_entry_new()
             defer { archive_entry_free(e) }
-            archive_entry_set_pathname_utf8(e, item.name)
+            archive_entry_set_pathname_utf8(e, item.name.precomposedStringWithCanonicalMapping)   // Macs split "ü" into two characters, which looks wrong on Windows
             archive_entry_set_filetype(e, UInt32(item.kind))
             archive_entry_set_perm(e, item.mode | 0o444)
             archive_entry_set_mtime(e, item.time, 0)

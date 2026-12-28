@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests dist/FileEasy.app: every advertised conversion of every fixture, then the details. Downloads the converters on first use.
 With --install it also installs the app and uses the right-click entry the way Finder does."""
-import csv, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, zipfile
+import csv, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, unicodedata, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree
 
@@ -152,7 +152,11 @@ def valid(file, to, out):
         assert os.path.exists(os.path.join(out, "sub folder", "zwei ü.txt")), os.listdir(out)
         if not file.endswith(".iso"): assert os.access(os.path.join(out, "run.sh"), os.X_OK) and os.readlink(os.path.join(out, "link")) == "one.txt"
     elif kind == "t":
-        assert "sub folder/zwei ü.txt" in subprocess.run(["tar", "-tf", out], check=True, capture_output=True, text=True, env={"LC_ALL": "en_US.UTF-8"}).stdout
+        listing = subprocess.run(["tar", "-tf", out], check=True, capture_output=True, env={"LC_ALL": "en_US.UTF-8"}).stdout.decode()
+        assert "sub folder/zwei ü.txt" in unicodedata.normalize("NFC", listing), listing   # macOS' tar splits the ü when it lists
+        if to in ("zip", "tar.gz"):   # what other systems see
+            names = zipfile.ZipFile(out).namelist() if to == "zip" else tarfile.open(out).getnames()
+            assert "sub folder/zwei ü.txt" in names, names
     elif kind in "vs" or (file == "a.gif" and to in ("mp4", "mov", "webm")):
         streams, seconds = info(out)
         kinds = [k for k, _ in streams]
@@ -218,14 +222,15 @@ def data():
     assert rows(good("j.tsv", "csv"))[1] == ["Smith", "007"]
     assert json.loads(read(good("j.xml", "json"))) == {"r": {"@a": "1", "i": ["x", "y & z"], "only": "1.10"}}
     yaml = read(good("j.json", "yaml")).decode()
-    assert yaml.startswith('items:\n  - name: "Ann, \\"A\\""\n    n: 1.10\n    id: 12345678901234567890\n') and "  x:\n" in yaml, yaml
+    assert yaml.startswith('items:\n  - name: "Ann, \\"A\\""\n    "n": 1.10\n    id: 12345678901234567890\n') and "      x:\n" in yaml, yaml
     assert ElementTree.parse(good("j.json", "xml")).find("items/item/n").text == "1.10"
 check("data files", data)
 
 
 def names():
-    a, b = good("s.wav", "mp3"), good("s.wav", "mp3")
-    assert a.endswith("/s.mp3") and b.endswith("/s (1).mp3"), (a, b)
+    shutil.copy(os.path.join(work, "s.wav"), os.path.join(work, "once.wav"))
+    a, b = good("once.wav", "mp3"), good("once.wav", "mp3")
+    assert a.endswith("/once.mp3") and b.endswith("/once (1).mp3"), (a, b)
 check("nothing is overwritten", names)
 
 
