@@ -402,7 +402,9 @@ def small_pdf():
     os.rename(good("report.docx", "pdf"), os.path.join(work, "report.pdf"))
     out = smaller("report.pdf")
     assert "Some text" in pdf_text(out)
-    likeness(good("report.pdf", "png"), good(os.path.basename(out), "png"), 25)
+    a, b = good("report.pdf", "png"), good(os.path.basename(out), "png")   # a folder with a picture of each page
+    assert sorted(os.listdir(a)) == sorted(os.listdir(b)) == ["page-1.png", "page-2.png"], (os.listdir(a), os.listdir(b))
+    for page in os.listdir(a): likeness(os.path.join(a, page), os.path.join(b, page), 25)
     write("signed.pdf", read(os.path.join(work, "report.pdf")) + b"\n% /ByteRange\n")
     refused("signed.pdf", "compress", "digitally signed")
 
