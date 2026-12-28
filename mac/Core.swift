@@ -141,8 +141,10 @@ final class Job {
     // Never overwrites: the move itself fails if the name is taken, so there is no check-then-write gap.
     private func place(_ item: URL, _ name: String, _ ext: String) throws -> URL {
         for i in 0... {
-            let target = folder.appendingPathComponent(name + (i == 0 ? "" : " (\(i))") + (ext.isEmpty ? "" : "." + ext))
-            if renamex_np(item.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
+            // URLs split "ü" into two characters. The name on disk should be the usual, single one, also for Windows' sake.
+            let leaf = (name + (i == 0 ? "" : " (\(i))") + (ext.isEmpty ? "" : "." + ext)).precomposedStringWithCanonicalMapping
+            let target = folder.appendingPathComponent(leaf)
+            if renamex_np(item.path, folder.path + "/" + leaf, UInt32(RENAME_EXCL)) == 0 { return target }
             let code = errno
             if code == EEXIST || code == ENOTEMPTY || FileManager.default.fileExists(atPath: target.path) { continue }
             do { try FileManager.default.moveItem(at: item, to: target); return target }   // network and FAT drives can't do the above

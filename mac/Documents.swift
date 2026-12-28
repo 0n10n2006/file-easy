@@ -43,7 +43,9 @@ enum Documents {
         let pdf = try Images.openPdf(job)
         let text = (0..<pdf.pageCount).map { pdf.page(at: $0)?.string ?? "" }.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { throw Friendly("There is no text in this PDF. It is probably a scan.") }
-        try Data((text + "\n").utf8).write(to: job.outURL)
+        // PDFKit reports some common Chinese and Japanese characters as the look-alike radicals of old dictionaries.
+        let plain = text.unicodeScalars.map { (0x2F00...0x2FD5).contains($0.value) ? String($0).precomposedStringWithCompatibilityMapping : String($0) }.joined()
+        try Data((plain + "\n").utf8).write(to: job.outURL)
     }
 
     private static func libreOffice(_ job: Job) throws {
