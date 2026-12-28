@@ -1,0 +1,19 @@
+# A spare for .github/workflows/mac.yml, for when GitHub is short of Macs. Builds and tests the Mac app on codemagic.io.
+workflows:
+  mac:
+    name: Mac app
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: claude/*
+      cancel_previous_builds: true
+    scripts:
+      - name: Build
+        script: mac/build.sh
+      - name: Test
+        script: python3 mac/test.py --install
+    artifacts:
+      - dist/FileEasy.dmg
+      - dist/screenshots/*.png
