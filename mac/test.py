@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests dist/FileEasy.app: every advertised conversion of every fixture, then the details. Downloads the converters on first use.
 With --install it also installs the app and uses the right-click entry the way Finder does."""
-import csv, io, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, unicodedata, zipfile
+import csv, io, json, os, platform, plistlib, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, unicodedata, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from xml.etree import ElementTree
 
@@ -58,6 +58,7 @@ def read(path):
     with open(path, "rb") as f: return f.read()
 
 
+print("macOS", platform.mac_ver()[0], platform.machine())
 engines = subprocess.run([exe, "--prefetch"], capture_output=True, text=True)
 assert engines.returncode == 0, engines.stdout + engines.stderr
 ffmpeg, pandoc = engines.stdout.split("\n")[:2]
@@ -401,6 +402,7 @@ def small_pdf():
     os.rename(good("report.docx", "pdf"), os.path.join(work, "report.pdf"))
     out = smaller("report.pdf")
     assert "Some text" in pdf_text(out)
+    likeness(good("report.pdf", "png"), good(os.path.basename(out), "png"), 25)
     write("signed.pdf", read(os.path.join(work, "report.pdf")) + b"\n% /ByteRange\n")
     refused("signed.pdf", "compress", "digitally signed")
 
@@ -419,7 +421,6 @@ check("compress big.mp3", lambda: lasts(smaller("big.mp3"), 5))
 check("compress report.docx", small_docx)
 check("compress report.pdf", small_pdf)
 check("refuse to compress", not_smaller)
-if os.path.exists(os.path.join(here, "measure/measure.swift")): print(subprocess.run(["swift", os.path.join(here, "measure/measure.swift"), os.path.join(work, "report.pdf")], capture_output=True, text=True), flush=True)
 
 # ---------------------------------------------------------------- The app
 

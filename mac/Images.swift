@@ -1,6 +1,6 @@
 import AppKit
 import ImageIO
-import PDFKit
+import Quartz
 import UniformTypeIdentifiers
 
 /// Pictures use macOS' own ImageIO. FFmpeg fills the gaps: writing webp, and reading a few old formats.
@@ -313,9 +313,29 @@ enum Compressor {
     private static func pdf(_ job: Job) throws {
         try Documents.checkFile(job)
         if try Data(contentsOf: job.inURL, options: .mappedIfSafe).range(of: Data("/ByteRange".utf8)) != nil { throw signed }
-        let before = try Images.openPdf(job)
-        guard before.write(to: job.outURL, withOptions: [.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]), let after = PDFDocument(url: job.outURL),
-              after.pageCount == before.pageCount, after.string?.count == before.string?.count else { throw Friendly("This PDF can't be compressed safely.") }
+        let before = try Images.openPdf(job), size = Job.size(job.inURL)
+        // Pictures go to 200 dpi, text stays text. How well each way works differs between versions of macOS, so there are two.
+        let pictures: [String: Any] = ["Compression Quality": 0.4, "ImageCompression": "ImageJPEGCompress", "ImageScaleSettings": ["ImageResolution": 200, "ImageScaleFactor": 0, "ImageScaleInterpolate": 3]]
+        let filter = job.dir.appendingPathComponent("smaller.qfilter")
+        try PropertyListSerialization.data(fromPropertyList: ["Name": "FileEasy", "FilterType": 1, "Domains": ["Applications": true], "FilterData": ["ColorSettings": ["ImageSettings": pictures]]] as [String: Any], format: .xml, options: 0).write(to: filter)
+        var ways: [[PDFDocumentWriteOption: Any]] = [[.saveImagesAsJPEGOption: true, .optimizeImagesForScreenOption: true]]
+        if let quartz = QuartzFilter(url: filter) { ways.insert([PDFDocumentWriteOption(rawValue: "QuartzFilter"): quartz], at: 0) }
+        var tried = "\(size) bytes", safe = false
+        for how in ways {
+            try job.check()
+            try? FileManager.default.removeItem(at: job.outURL)
+            guard before.write(to: job.outURL, withOptions: how), let after = PDFDocument(url: job.outURL) else { tried += ", failed"; continue }
+            tried += ", \(Job.size(job.outURL))"
+            if contents(after) != contents(before) { tried += " but incomplete"; continue }
+            safe = true
+            if Double(Job.size(job.outURL)) <= Double(size) * 0.95 { return }
+        }
+        throw Friendly(safe ? alreadySmall.message : "This PDF can't be compressed safely.", tried)
+    }
+
+    // What must be the same before and after: pages, letters, links and form fields, bookmarks.
+    private static func contents(_ pdf: PDFDocument) -> [Int] {
+        [pdf.pageCount, pdf.string?.count ?? 0, (0..<pdf.pageCount).reduce(0) { $0 + (pdf.page(at: $1)?.annotations.count ?? 0) }, pdf.outlineRoot?.numberOfChildren ?? 0]
     }
 
     // Office files are zip archives. Pictures are nearly always what makes them big, so only those are replaced.
