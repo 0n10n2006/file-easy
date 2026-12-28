@@ -1,8 +1,12 @@
 # FileEasy
 
+**Download:** [Windows (FileEasy.exe)](../../releases/latest/download/FileEasy.exe) · [macOS (FileEasy.dmg)](../../releases/latest/download/FileEasy.dmg)
+
 Right-click a file in Windows, choose **Convert to** and pick a format, or choose **Compress** to get a smaller copy. The new file appears next to the original.
 
 Everything happens on your own PC. No uploads, no account, no ads, nothing running in the background.
+
+This page describes the Windows version. The Mac version does nearly the same: see [On a Mac](#on-a-mac).
 
 ## Install
 
@@ -58,6 +62,28 @@ Not tested, because no samples were at hand: rar, ape, and RAW files from Nikon 
 | **Office**: docx docm pptx pptm ppsx xlsx xlsm | The pictures inside are made smaller, the rest is untouched |
 
 Not offered: wav, flac and bmp (use **Convert to**), heic, avif and jxl (already compact), camera RAW, old doc/xls/ppt files and OpenDocument. Digitally signed or password-protected files are refused. A compressed jpg from a phone keeps its date, place and colours, but loses extras hidden in the file, such as the HDR layer or the clip of a motion photo.
+
+## On a Mac
+
+For macOS 14 or newer, on Apple silicon and Intel.
+
+1. Download [`FileEasy.dmg`](../../releases/latest/download/FileEasy.dmg), open it and drag FileEasy to Applications.
+2. Open FileEasy once. It isn't signed with an Apple developer certificate, so macOS will block it the first time: go to **System Settings > Privacy & Security**, scroll down and click **Open Anyway**.
+
+Then right-click a file (or several) in Finder > **Services** > **Convert with FileEasy** or **Compress with FileEasy**. The formats appear at the mouse pointer. If the entries are missing, open FileEasy, click **Menu Settings** and tick them under Services > Files and Folders. The first time you use it in a folder such as Downloads, macOS asks whether FileEasy may use that folder.
+
+To remove it, open FileEasy and click **Uninstall**.
+
+What is different from Windows:
+
+- **Pictures and PDFs** are handled by macOS itself, and can also become heic. avif and jxl are offered if your version of macOS can write them.
+- **Word files** go through Pandoc, or LibreOffice if you have it in Applications. Microsoft Office for Mac isn't used. **Excel and PowerPoint files** can be converted only with LibreOffice (that route is untested on Mac), but compressing them always works.
+- PDF to Word, and csv or tsv to Excel, PDF and similar, aren't offered.
+- It downloads FFmpeg 7.1.4 ([Jellyfin build](https://github.com/jellyfin/jellyfin-ffmpeg), 31 to 37 MB) and Pandoc 3.15 (31 to 47 MB) the first time they are needed, checked against known SHA-256 hashes.
+
+The command line is the same: `/Applications/FileEasy.app/Contents/MacOS/FileEasy --convert mp3 talk.mp4`.
+
+To build it, run `mac/build.sh`, which needs only Apple's command line tools. `python3 mac/test.py` runs the tests. GitHub Actions does both for every change, on Apple silicon and Intel, and adds `FileEasy.dmg` to each release that is published.
 
 ## How it stays small
 

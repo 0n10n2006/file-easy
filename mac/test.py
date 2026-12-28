@@ -11,7 +11,7 @@ exe = os.path.join(app, "Contents/MacOS/FileEasy")
 # Awkward characters on purpose: every conversion must survive them.
 work = os.path.join(tempfile.mkdtemp(), "fileeasy tests [1] & 100% ü日'; x")
 os.makedirs(work)
-passed, failures = 0, []
+passed, failures = [], []
 
 
 def sh(*args, **kw):
@@ -40,10 +40,9 @@ def refused(file, to, words):
 
 
 def check(name, test):
-    global passed
     try:
         test()
-        passed += 1
+        passed.append(name)
         print("PASS", name, flush=True)
     except Exception as e:
         failures.append(f"{name} :: {type(e).__name__} {e}")
@@ -461,6 +460,6 @@ if "--install" in sys.argv:
     check("uninstall", removed)
 
 shutil.rmtree(os.path.dirname(work), ignore_errors=True)
-print(f"\n{passed} passed, {len(failures)} failed")
+print(f"\n{len(passed)} passed, {len(failures)} failed")
 for f in failures: print("  " + f)
 sys.exit(bool(failures))
