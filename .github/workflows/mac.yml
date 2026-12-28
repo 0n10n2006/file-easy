@@ -13,9 +13,13 @@ on:
 permissions:
   contents: read
 
+concurrency:   # a newer push replaces the run of an older one
+  group: mac-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # builds for both processors, and has shorter queues than Apple silicon
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
